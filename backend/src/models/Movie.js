@@ -95,7 +95,10 @@ const movieSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-movieSchema.index({ title: 'text', overview: 'text' });
+movieSchema.index(
+  { title: 'text', overview: 'text' },
+  { default_language: 'none', language_override: 'textSearchLanguage' }
+);
 movieSchema.index({ industry: 1, rating: -1 });
 
 export default mongoose.model('Movie', movieSchema);

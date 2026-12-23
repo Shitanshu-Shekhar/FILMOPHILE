@@ -170,6 +170,9 @@ const freeMovieSchema = new mongoose.Schema(
 
 // Public query fast compound index
 freeMovieSchema.index({ isApproved: 1, isRightsVerified: 1, isFree: 1, availabilityStatus: 1, createdAt: -1 });
-freeMovieSchema.index({ title: 'text', channelName: 'text', overview: 'text' });
+freeMovieSchema.index(
+  { title: 'text', channelName: 'text', overview: 'text' },
+  { default_language: 'none', language_override: 'textSearchLanguage' }
+);
 
 export default mongoose.model('FreeMovie', freeMovieSchema);
