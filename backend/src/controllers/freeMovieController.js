@@ -7,6 +7,7 @@ import { isDbReady } from '../config/db.js';
 import { isYoutubeConfigured } from '../config/env.js';
 import {
   discoverFromAuthorizedChannel,
+  dynamicSearchYoutubeMovies,
   extractYoutubeVideoId,
   fetchTmdbSnapshot,
   inspectYoutubeVideo,
@@ -164,6 +165,55 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
       categories: { bollywood, hollywood, hindiDubbed, southIndian, classic, trending },
     },
   });
+});
+
+export const dynamicYoutubeSearch = asyncHandler(async (req, res) => {
+  const { q = '', pageToken = '', industry = '', language = '', genre = '', yearFrom = '', yearTo = '', duration = '' } = req.query;
+  const query = String(q).trim();
+  if (query.length < 2) {
+    return res.json({
+      success: true,
+      data: { verified: [], unverified: [], nextPageToken: null, totalResults: 0, queryUsed: '' },
+    });
+  }
+
+  let authorizedChannelIds = new Set();
+  const verifiedFreeByVideoId = new Map();
+
+  if (isDbReady()) {
+    const [channels, approvedDocs] = await Promise.all([
+      AuthorizedChannel.find({ isAuthorized: true }).select('channelId').lean(),
+      FreeMovie.find(PUBLIC_FILTER).lean(),
+    ]);
+    authorizedChannelIds = new Set(channels.map((c) => c.channelId));
+    for (const doc of approvedDocs) {
+      verifiedFreeByVideoId.set(doc.youtubeVideoId, doc);
+    }
+  }
+
+  const data = await dynamicSearchYoutubeMovies({
+    query,
+    pageToken: String(pageToken || ''),
+    industry: industry === 'All' ? '' : String(industry || ''),
+    language: String(language || ''),
+    genre: String(genre || ''),
+    yearFrom: String(yearFrom || ''),
+    yearTo: String(yearTo || ''),
+    duration: String(duration || ''),
+    authorizedChannelIds,
+    verifiedFreeByVideoId,
+    country: 'IN',
+  });
+
+  safeLogEvent({
+    eventType: 'search',
+    service: 'youtube',
+    query,
+    status: 'success',
+    metadata: { verified: data.verified.length, unverified: data.unverified.length },
+  });
+
+  return res.json({ success: true, data });
 });
 
 export const getSearchSuggestions = asyncHandler(async (req, res) => {

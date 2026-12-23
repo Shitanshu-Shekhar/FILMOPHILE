@@ -3,6 +3,7 @@ import api from './api';
 export const freeMoviesApi = {
   categories: () => api.get('/free-movies/categories').then((r) => r.data.data),
   list: (params) => api.get('/free-movies', { params }).then((r) => r.data.data),
+  youtubeSearch: (params) => api.get('/free-movies/youtube-search', { params }).then((r) => r.data.data),
   suggestions: (q) => api.get('/free-movies/suggestions', { params: { q } }).then((r) => r.data.data),
   byId: (id) => api.get(`/free-movies/${id}`).then((r) => r.data.data),
   verifyAvailability: (id) => api.post(`/free-movies/${id}/verify-availability`).then((r) => r.data),

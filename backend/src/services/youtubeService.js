@@ -164,6 +164,13 @@ const ytGet = async (endpoint, params, ttlSeconds = 21600) => {
       latencyMs: Date.now() - startedAt,
       errorMessage: `${endpoint}: ${message}`,
     });
+    if (err.response?.status === 429 || /quota/i.test(message)) {
+      throw new AppError(
+        'YouTube live search has temporarily reached its API quota limit. Verified free movies from Filmophile remain available below.',
+        429,
+        'YOUTUBE_QUOTA_EXCEEDED'
+      );
+    }
     if (err.response?.status === 403) {
       throw new AppError(`YouTube API quota or permission error: ${message}`, 502, 'YOUTUBE_QUOTA_OR_KEY_ERROR');
     }
@@ -416,5 +423,187 @@ export const fetchTmdbSnapshot = async (tmdbId) => {
     rating: movie.rating || 0,
     posterUrl: movie.posterUrl || null,
     backdropUrl: movie.backdropUrl || null,
+  };
+};
+
+/**
+ * Dynamic YouTube movie search (respecting YouTube API quotas with caching).
+ * Strict separation: NEVER treats a search result as an authorized free movie.
+ * Returns verified (DB-approved free) and unverified results in separate arrays.
+ */
+export const dynamicSearchYoutubeMovies = async ({
+  query,
+  pageToken = '',
+  industry = '',
+  language = '',
+  genre = '',
+  yearFrom = '',
+  yearTo = '',
+  duration = '',
+  authorizedChannelIds = new Set(),
+  verifiedFreeByVideoId = new Map(),
+  country = 'IN',
+}) => {
+  ensureYoutubeConfigured();
+  const rawQuery = String(query || '').trim();
+  if (rawQuery.length < 2) {
+    return { verified: [], unverified: [], nextPageToken: null, totalResults: 0, queryUsed: '' };
+  }
+
+  // Build intelligent full-movie search query
+  const langMap = { hi: 'Hindi', en: 'English', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada' };
+  const tokens = [rawQuery];
+  if (industry === 'Hindi Dubbed' && !/hindi/i.test(rawQuery)) tokens.push('Hindi dubbed');
+  else if (industry === 'Bollywood' && !/hindi|bollywood/i.test(rawQuery)) tokens.push('Hindi');
+  else if (industry === 'South Indian' && !/south|tamil|telugu|malayalam/i.test(rawQuery)) tokens.push('South Indian');
+  else if (language && langMap[language] && !new RegExp(langMap[language], 'i').test(rawQuery)) {
+    tokens.push(langMap[language]);
+  }
+  if (!/full\s+movie/i.test(rawQuery)) tokens.push('full movie');
+  const queryUsed = tokens.join(' ').trim();
+
+  const searchCacheKey = `yt-dyn-search:${queryUsed.toLowerCase()}:${pageToken}:${country}`;
+  let searchData = streamingCache.get(searchCacheKey);
+  if (!searchData) {
+    searchData = await ytGet(
+      '/search',
+      {
+        part: 'snippet',
+        q: queryUsed,
+        type: 'video',
+        videoDuration: 'long',
+        videoEmbeddable: 'true',
+        regionCode: country,
+        safeSearch: 'moderate',
+        maxResults: 12,
+        ...(pageToken ? { pageToken } : {}),
+      },
+      7200 // 2h cache to protect daily YouTube API quota
+    );
+    streamingCache.set(searchCacheKey, searchData, 7200);
+  }
+
+  const candidateIds = (searchData.items || [])
+    .filter((it) => it.id?.videoId && !isExcludedVideoTitle(it.snippet?.title || ''))
+    .map((it) => it.id.videoId);
+
+  if (candidateIds.length === 0) {
+    return {
+      verified: [],
+      unverified: [],
+      nextPageToken: searchData.nextPageToken || null,
+      totalResults: 0,
+      queryUsed,
+    };
+  }
+
+  // Batched videos.list call (1 quota unit!) for duration, embeddable, privacy & India region check
+  const detailData = await ytGet(
+    '/videos',
+    { part: 'snippet,contentDetails,status,statistics', id: candidateIds.join(',') },
+    7200
+  );
+
+  const verified = [];
+  const unverified = [];
+
+  const rawUnverified = [];
+  for (const item of detailData.items || []) {
+    const title = item.snippet?.title || '';
+    if (isExcludedVideoTitle(title)) continue;
+    if (item.status?.privacyStatus !== 'public') continue;
+
+    const durationMinutes = parseIsoDurationToMinutes(item.contentDetails?.duration);
+    if (durationMinutes < MIN_MOVIE_DURATION_MINUTES) continue;
+
+    const { available: availableInIndia, regionRestriction } = checkRegionAllowed(item.contentDetails, country);
+    const channelId = item.snippet?.channelId || '';
+    const channelName = item.snippet?.channelTitle || '';
+    const thumbs = item.snippet?.thumbnails || {};
+    const thumbnailUrl = thumbs.maxres?.url || thumbs.high?.url || thumbs.medium?.url || '';
+
+    if (duration === 'short' && durationMinutes > 110) continue;
+    if (duration === 'medium' && (durationMinutes < 100 || durationMinutes > 150)) continue;
+    if (duration === 'long' && durationMinutes < 145) continue;
+
+    const approvedDoc = verifiedFreeByVideoId.get(item.id);
+    if (approvedDoc) {
+      verified.push({
+        ...approvedDoc,
+        youtubeDurationMinutes: durationMinutes,
+        availableInIndia,
+        embeddable: item.status?.embeddable !== false,
+        thumbnailUrl: approvedDoc.thumbnailUrl || thumbnailUrl,
+        verifiedStatus: 'verified_free',
+      });
+      continue;
+    }
+
+    rawUnverified.push({ item, title, durationMinutes, availableInIndia, regionRestriction, channelId, channelName, thumbnailUrl });
+  }
+
+  // Enrich unverified hits with TMDB metadata in parallel (2.5s cap each -> snappy total latency!)
+  const enrichedUnverified = await Promise.all(
+    rawUnverified.map(async ({ item, title, durationMinutes, availableInIndia, regionRestriction, channelId, channelName, thumbnailUrl }) => {
+      let tmdbMatch = null;
+      try {
+        const mRes = await Promise.race([
+          suggestTmdbMatches(title),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('TMDB_FAST_TIMEOUT')), 2500)),
+        ]);
+        const best = mRes.candidates?.[0];
+        if (best && best.matchConfidence >= 40) tmdbMatch = best;
+      } catch {
+        tmdbMatch = null;
+      }
+
+      const releaseYear = tmdbMatch?.releaseYear || cleanTitleForTmdbMatch(title).extractedYear || null;
+      const genres = tmdbMatch?.genres || [];
+
+      if (yearFrom && releaseYear && releaseYear < Number(yearFrom)) return null;
+      if (yearTo && releaseYear && releaseYear > Number(yearTo)) return null;
+      if (genre && genres.length > 0 && !genres.some((g) => g.toLowerCase() === genre.toLowerCase())) return null;
+
+      const isYoutubeMoviesStore = /youtube movies/i.test(channelName);
+      const isAuthorizedChannel = !isYoutubeMoviesStore && authorizedChannelIds.has(channelId);
+
+      return {
+        youtubeVideoId: item.id,
+        youtubeUrl: `https://www.youtube.com/watch?v=${item.id}`,
+        youtubeTitle: title,
+        title: tmdbMatch?.title || title,
+        description: (item.snippet?.description || '').slice(0, 260),
+        channelId,
+        channelName,
+        isAuthorizedChannel,
+        isFree: false,
+        isVerifiedFree: false,
+        thumbnailUrl,
+        durationMinutes,
+        embeddable: item.status?.embeddable !== false,
+        availableInIndia,
+        regionRestriction,
+        viewCount: Number(item.statistics?.viewCount || 0),
+        releaseYear,
+        tmdbId: tmdbMatch?.tmdbId || null,
+        posterUrl: tmdbMatch?.posterUrl || null,
+        rating: tmdbMatch?.rating || 0,
+        genres,
+        language: tmdbMatch?.language || '',
+        verifiedStatus: 'unverified',
+      };
+    })
+  );
+
+  for (const entry of enrichedUnverified) {
+    if (entry) unverified.push(entry);
+  }
+
+  return {
+    verified,
+    unverified,
+    nextPageToken: searchData.nextPageToken || null,
+    totalResults: verified.length + unverified.length,
+    queryUsed,
   };
 };
