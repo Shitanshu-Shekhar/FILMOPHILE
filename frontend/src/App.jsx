@@ -14,6 +14,8 @@ import { ProfilePage } from './pages/ProfilePage';
 import { AuthPage } from './pages/AuthPage';
 import { SearchPage } from './pages/SearchPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { FreeMoviesPage } from './pages/FreeMoviesPage';
+import { WatchFreeMoviePage } from './pages/WatchFreeMoviePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 export default function App() {
@@ -27,6 +29,8 @@ export default function App() {
           <Route path="/ai-finder" element={<AiFinderPage />} />
           <Route path="/trending" element={<TrendingPage />} />
           <Route path="/hidden-gems" element={<HiddenGemsPage />} />
+          <Route path="/free-movies" element={<FreeMoviesPage />} />
+          <Route path="/watch/:id" element={<WatchFreeMoviePage />} />
           <Route path="/match" element={<MatchPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/movie/:tmdbId" element={<MovieDetailsPage />} />

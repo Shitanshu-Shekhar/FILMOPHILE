@@ -11,7 +11,8 @@ const NAV_LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/bollywood', label: 'Bollywood' },
   { to: '/hollywood', label: 'Hollywood' },
-  { to: '/ai-finder', label: 'AI Movie Finder' },
+  { to: '/free-movies', label: 'Free Movies' },
+  { to: '/ai-finder', label: 'AI Finder' },
   { to: '/trending', label: 'Trending' },
   { to: '/hidden-gems', label: 'Hidden Gems' },
   { to: '/watchlist', label: 'Watchlist' },
@@ -38,7 +39,7 @@ export const Navbar = () => {
           <BrandMark />
         </Link>
 
-        <nav className="hidden xl:flex items-center gap-4 2xl:gap-6 shrink-0">
+        <nav className="hidden xl:flex items-center gap-3.5 2xl:gap-5 shrink-0">
           {NAV_LINKS.map((link) => (
             <NavLink
               key={link.to}
@@ -58,7 +59,7 @@ export const Navbar = () => {
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-2.5 flex-1 xl:flex-initial justify-end min-w-0">
-          <div className="hidden md:block w-44 lg:w-52 xl:w-48 2xl:w-64 shrink-0">
+          <div className="hidden md:block w-40 lg:w-44 xl:w-40 2xl:w-60 shrink-0">
             <GlobalSearch />
           </div>
 

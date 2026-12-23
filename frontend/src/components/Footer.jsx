@@ -27,6 +27,7 @@ export const Footer = () => (
             <li><Link to="/hollywood" className="hover:text-cinema-ink transition-colors">Hollywood</Link></li>
             <li><Link to="/trending" className="hover:text-cinema-ink transition-colors">Trending</Link></li>
             <li><Link to="/hidden-gems" className="hover:text-cinema-ink transition-colors">Hidden Gems</Link></li>
+            <li><Link to="/free-movies" className="hover:text-cinema-ink transition-colors">Watch Free Movies</Link></li>
           </ul>
         </div>
 

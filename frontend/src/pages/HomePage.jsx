@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { moviesApi } from '../services/moviesApi';
 import { HeroSpotlight } from '../components/HeroSpotlight';
 import { MovieCarousel } from '../components/MovieCarousel';
+import { FreeMoviesHomeSection } from '../components/FreeMoviesHomeSection';
 import { CarouselSkeleton, HeroSkeleton } from '../components/Skeletons';
 
 const MOOD_SHOWCASE = [
@@ -232,6 +233,7 @@ export const HomePage = () => {
             </div>
 
             <MoodShowcaseSection />
+            <FreeMoviesHomeSection />
             <DualFeatureBanners />
           </>
         ) : (
@@ -271,6 +273,8 @@ export const HomePage = () => {
             />
 
             <MoodShowcaseSection />
+
+            <FreeMoviesHomeSection />
 
             <MovieCarousel
               title="Trending Bollywood"

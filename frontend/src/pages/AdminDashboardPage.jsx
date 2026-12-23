@@ -1,12 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Shield, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Shield, CheckCircle2, XCircle, AlertTriangle, PlayCircle, BarChart3 } from 'lucide-react';
 import { adminApi } from '../services/userApi';
+import { AdminFreeMoviesPanel } from '../components/AdminFreeMoviesPanel';
 import { formatDate } from '../utils/formatters';
 
 export const AdminDashboardPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState(() => (searchParams.get('tab') === 'free-movies' ? 'free-movies' : 'overview'));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const switchTab = (next) => {
+    setTab(next);
+    if (next === 'free-movies') setSearchParams({ tab: 'free-movies' });
+    else setSearchParams({});
+  };
 
   useEffect(() => {
     adminApi
@@ -36,12 +46,37 @@ export const AdminDashboardPage = () => {
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-10 sm:py-14 space-y-10">
-      <header>
-        <p className="text-[11px] uppercase tracking-[0.22em] text-cinema-gold font-semibold mb-2 inline-flex items-center gap-1.5">
-          <Shield className="w-3.5 h-3.5" /> Administration
-        </p>
-        <h1 className="font-serif text-4xl sm:text-5xl text-cinema-ink">Platform Observatory</h1>
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.22em] text-cinema-gold font-semibold mb-2 inline-flex items-center gap-1.5">
+            <Shield className="w-3.5 h-3.5" /> Administration
+          </p>
+          <h1 className="font-serif text-4xl sm:text-5xl text-cinema-ink">Platform Observatory</h1>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => switchTab('overview')}
+            className={`px-4 py-2 rounded-full text-xs font-medium border inline-flex items-center gap-1.5 ${
+              tab === 'overview' ? 'border-cinema-gold bg-cinema-gold/15 text-cinema-gold' : 'border-cinema-border text-cinema-muted'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> Overview
+          </button>
+          <button
+            onClick={() => switchTab('free-movies')}
+            className={`px-4 py-2 rounded-full text-xs font-medium border inline-flex items-center gap-1.5 ${
+              tab === 'free-movies' ? 'border-cinema-gold bg-cinema-gold/15 text-cinema-gold' : 'border-cinema-border text-cinema-muted'
+            }`}
+          >
+            <PlayCircle className="w-3.5 h-3.5" /> Free Movies Verification
+          </button>
+        </div>
       </header>
+
+      {tab === 'free-movies' ? (
+        <AdminFreeMoviesPanel />
+      ) : (
+        <>
 
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -171,6 +206,8 @@ export const AdminDashboardPage = () => {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
