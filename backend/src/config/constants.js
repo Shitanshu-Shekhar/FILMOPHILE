@@ -142,7 +142,6 @@ export const VERIFIED_FREE_YOUTUBE_CHANNELS = new Set([
   'Eros Now Movies Preview',
   'NH Studioz',
   'B4U Movies',
-  'YouTube Movies',
   'Sony Pictures Entertainment',
   'Warner Bros. Entertainment',
   'Lionsgate Movies',

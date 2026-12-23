@@ -1,11 +1,13 @@
 import { Link } from 'react-router-dom';
-import { Bookmark, Star, Film } from 'lucide-react';
+import { Bookmark, Star, Film, Play } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getPosterUrl } from '../utils/image';
 import { useWatchlist } from '../context/WatchlistContext';
+import { useTrailer } from '../context/TrailerContext';
 
 export const MovieCard = ({ movie, matchScore, explanation, moodTag, fluid = false }) => {
   const { isInWatchlist, toggleWatchlist } = useWatchlist();
+  const { openTrailer } = useTrailer();
   const poster = getPosterUrl(movie, 'w500');
   const saved = isInWatchlist(movie.tmdbId);
   const year = movie.releaseYear || (movie.releaseDate ? movie.releaseDate.slice(0, 4) : null);
@@ -46,9 +48,19 @@ export const MovieCard = ({ movie, matchScore, explanation, moodTag, fluid = fal
                 {movie.overview}
               </p>
             )}
-            <div className="flex items-center justify-between text-[11px] text-cinema-gold font-medium">
-              <span>{primaryGenre || movie.industry || 'Cinema'}</span>
-              <span>View details →</span>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-cinema-gold font-medium">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openTrailer(movie);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cinema-gold text-[#0e0d0b] font-semibold hover:opacity-90 transition-opacity"
+              >
+                <Play className="w-2.5 h-2.5 fill-current" /> Trailer
+              </button>
+              <span>Details →</span>
             </div>
           </div>
 

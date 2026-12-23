@@ -7,6 +7,7 @@ import { HeroSpotlight } from '../components/HeroSpotlight';
 import { MovieCarousel } from '../components/MovieCarousel';
 import { FreeMoviesHomeSection } from '../components/FreeMoviesHomeSection';
 import { OttSeriesSpotlight } from '../components/OttSeriesSpotlight';
+import { DeveloperPicksSection } from '../components/DeveloperPicksSection';
 import { CarouselSkeleton, HeroSkeleton } from '../components/Skeletons';
 
 const MOOD_SHOWCASE = [
@@ -235,6 +236,7 @@ export const HomePage = () => {
 
             <MoodShowcaseSection />
             <FreeMoviesHomeSection />
+            <DeveloperPicksSection />
             <OttSeriesSpotlight />
             <DualFeatureBanners />
           </>
@@ -277,6 +279,8 @@ export const HomePage = () => {
             <MoodShowcaseSection />
 
             <FreeMoviesHomeSection />
+
+            <DeveloperPicksSection />
 
             <OttSeriesSpotlight />
 

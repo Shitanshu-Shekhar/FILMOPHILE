@@ -21,6 +21,8 @@ import {
   searchOmdbMovies,
 } from '../services/omdbService.js';
 import { getWhereToWatch } from '../services/streamingService.js';
+import { getDeveloperPicks } from '../services/developerPicksService.js';
+import { getMovieOfficialTrailer } from '../services/trailerService.js';
 import { getPersonalizedShelf } from '../services/recommendationService.js';
 import { upsertMovie } from '../services/movieSyncService.js';
 import { safeLogEvent } from '../services/analyticsService.js';
@@ -168,10 +170,14 @@ export const movieDetails = asyncHandler(async (req, res) => {
     if (!movie) {
       return res.status(404).json({ success: false, code: 'MOVIE_NOT_FOUND', message: 'Movie not found on OMDb.' });
     }
+    movie.trailer = await getMovieOfficialTrailer({ tmdbId: idParam, title: movie.title, year: movie.releaseYear });
     return res.json({ success: true, data: movie });
   }
 
   const movie = await getMovieDetails(idParam);
+  if (!movie.trailer) {
+    movie.trailer = await getMovieOfficialTrailer({ tmdbId: idParam, title: movie.title, year: movie.releaseYear });
+  }
 
   if (isDbReady()) {
     const synced = await upsertMovie(movie).catch(() => null);
@@ -225,6 +231,20 @@ export const whereToWatch = asyncHandler(async (req, res) => {
 
   const data = await getWhereToWatch({ tmdbId, title, releaseYear, region });
   return res.json({ success: true, data });
+});
+
+export const trailer = asyncHandler(async (req, res) => {
+  const data = await getMovieOfficialTrailer({
+    tmdbId: req.params.tmdbId,
+    title: req.query.title || '',
+    year: req.query.year || '',
+  });
+  res.json({ success: true, data });
+});
+
+export const developerPicks = asyncHandler(async (req, res) => {
+  const data = await getDeveloperPicks();
+  res.json({ success: true, data });
 });
 
 export const similar = asyncHandler(async (req, res) => {

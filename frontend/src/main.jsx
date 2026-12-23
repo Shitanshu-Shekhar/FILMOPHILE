@@ -5,6 +5,7 @@ import { ThemeProvider } from './context/ThemeContext.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { WatchlistProvider } from './context/WatchlistContext.jsx';
+import { TrailerProvider } from './context/TrailerContext.jsx';
 import './index.css';
 
 createRoot(document.getElementById('root')).render(
@@ -13,7 +14,9 @@ createRoot(document.getElementById('root')).render(
       <ToastProvider>
         <AuthProvider>
           <WatchlistProvider>
-            <App />
+            <TrailerProvider>
+              <App />
+            </TrailerProvider>
           </WatchlistProvider>
         </AuthProvider>
       </ToastProvider>
