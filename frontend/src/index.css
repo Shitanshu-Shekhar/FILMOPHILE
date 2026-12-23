@@ -1,0 +1,178 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Light Theme — Warm Archival Alabaster */
+  --color-bg: 247 244 238;
+  --color-surface: 255 255 255;
+  --color-elevated: 240 235 226;
+  --color-border: 222 214 200;
+  --color-ink: 23 22 20;
+  --color-muted: 105 99 88;
+  --color-gold: 146 108 42;
+  --color-crimson: 148 39 40;
+}
+
+.dark {
+  /* Dark Theme — Obsidian Cinema */
+  --color-bg: 10 10 12;
+  --color-surface: 18 18 22;
+  --color-elevated: 26 26 31;
+  --color-border: 42 40 38;
+  --color-ink: 245 241 232;
+  --color-muted: 162 156 144;
+  --color-gold: 201 169 110;
+  --color-crimson: 168 50 51;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  body {
+    background-color: rgb(var(--color-bg));
+    color: rgb(var(--color-ink));
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: 'Instrument Serif', Georgia, serif;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal poster rails */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle cinema surface hairline */
+.cinema-card {
+  background-color: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-border));
+}
+
+.cinema-input {
+  background-color: rgb(var(--color-elevated));
+  border: 1px solid rgb(var(--color-border));
+  color: rgb(var(--color-ink));
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cinema-input:focus {
+  outline: none;
+  border-color: rgb(var(--color-gold));
+  box-shadow: 0 0 0 3px rgb(var(--color-gold) / 0.14);
+}
+
+.btn-primary {
+  background-color: rgb(var(--color-gold));
+  color: #0e0d0b;
+  font-weight: 600;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background-color: transparent;
+  border: 1px solid rgb(var(--color-border));
+  color: rgb(var(--color-ink));
+  font-weight: 500;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: rgb(var(--color-gold));
+  background-color: rgb(var(--color-elevated));
+}
+
+/* Subtle shimmer skeleton */
+@keyframes cinemaShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    rgb(var(--color-elevated)) 25%,
+    rgb(var(--color-border) / 0.65) 50%,
+    rgb(var(--color-elevated)) 75%
+  );
+  background-size: 200% 100%;
+  animation: cinemaShimmer 1.6s infinite linear;
+}
+
+/* Dynamic drifting poster wall animations */
+@keyframes posterScrollUp {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-50%); }
+}
+
+@keyframes posterScrollDown {
+  0% { transform: translateY(-50%); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes kenBurnsSlow {
+  0% { transform: scale(1) translate(0, 0); }
+  50% { transform: scale(1.06) translate(-0.8%, -0.5%); }
+  100% { transform: scale(1) translate(0, 0); }
+}
+
+@keyframes projectorSweep {
+  0%, 100% { opacity: 0.22; transform: translateX(-10%) scale(1); }
+  50% { opacity: 0.36; transform: translateX(8%) scale(1.08); }
+}
+
+.poster-track-up {
+  animation: posterScrollUp 38s linear infinite;
+  will-change: transform;
+}
+
+.poster-track-down {
+  animation: posterScrollDown 44s linear infinite;
+  will-change: transform;
+}
+
+.poster-track-up-slow {
+  animation: posterScrollUp 52s linear infinite;
+  will-change: transform;
+}
+
+.poster-wall-container:hover .poster-track-up,
+.poster-wall-container:hover .poster-track-down,
+.poster-wall-container:hover .poster-track-up-slow {
+  animation-play-state: paused;
+}
+
+.ken-burns {
+  animation: kenBurnsSlow 20s ease-in-out infinite;
+}
+
+.projector-glow {
+  animation: projectorSweep 12s ease-in-out infinite;
+}
+
+/* Subtle 35mm cinema grain overlay */
+.film-grain {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0);
+  background-size: 3px 3px;
+  opacity: 0.35;
+}
