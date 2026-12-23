@@ -11,10 +11,10 @@ const NAV_LINKS = [
   { to: '/', label: 'Home', end: true },
   { to: '/bollywood', label: 'Bollywood' },
   { to: '/hollywood', label: 'Hollywood' },
+  { to: '/series', label: 'Series' },
   { to: '/free-movies', label: 'Free Movies' },
   { to: '/ai-finder', label: 'AI Finder' },
   { to: '/trending', label: 'Trending' },
-  { to: '/hidden-gems', label: 'Hidden Gems' },
   { to: '/watchlist', label: 'Watchlist' },
 ];
 

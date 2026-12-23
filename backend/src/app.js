@@ -16,6 +16,7 @@ import watchlistRoutes from './routes/watchlistRoutes.js';
 import reviewRoutes from './routes/reviewRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import freeMovieRoutes from './routes/freeMovieRoutes.js';
+import seriesRoutes from './routes/seriesRoutes.js';
 
 const app = express();
 
@@ -93,6 +94,7 @@ app.use('/api/user', userRoutes);
 app.use('/api/watchlist', watchlistRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/free-movies', freeMovieRoutes);
+app.use('/api/series', seriesRoutes);
 app.use('/api/admin', adminRoutes);
 
 app.use(notFound);

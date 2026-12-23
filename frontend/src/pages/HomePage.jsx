@@ -6,6 +6,7 @@ import { moviesApi } from '../services/moviesApi';
 import { HeroSpotlight } from '../components/HeroSpotlight';
 import { MovieCarousel } from '../components/MovieCarousel';
 import { FreeMoviesHomeSection } from '../components/FreeMoviesHomeSection';
+import { OttSeriesSpotlight } from '../components/OttSeriesSpotlight';
 import { CarouselSkeleton, HeroSkeleton } from '../components/Skeletons';
 
 const MOOD_SHOWCASE = [
@@ -234,6 +235,7 @@ export const HomePage = () => {
 
             <MoodShowcaseSection />
             <FreeMoviesHomeSection />
+            <OttSeriesSpotlight />
             <DualFeatureBanners />
           </>
         ) : (
@@ -275,6 +277,8 @@ export const HomePage = () => {
             <MoodShowcaseSection />
 
             <FreeMoviesHomeSection />
+
+            <OttSeriesSpotlight />
 
             <MovieCarousel
               title="Trending Bollywood"
