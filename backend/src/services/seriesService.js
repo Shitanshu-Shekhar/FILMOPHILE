@@ -42,6 +42,10 @@ export const FEATURED_INDIAN_SERIES_QUERIES = [
   { query: 'Asur', year: 2020, tvId: 100911 },
 ];
 
+let tvClient = null;
+let tvClientKey = '';
+const inFlightTv = new Map();
+
 const getTmdbClient = () => {
   if (!isTmdbConfigured()) {
     throw new AppError(
@@ -50,42 +54,61 @@ const getTmdbClient = () => {
       'TMDB_NOT_CONFIGURED'
     );
   }
+  const keySig = env.tmdbReadAccessToken || env.tmdbApiKey;
+  if (tvClient && tvClientKey === keySig) return tvClient;
+
   const headers = { Accept: 'application/json' };
   const params = {};
   if (env.tmdbReadAccessToken) headers.Authorization = `Bearer ${env.tmdbReadAccessToken}`;
   else params.api_key = env.tmdbApiKey;
 
-  return axios.create({ baseURL: env.tmdbBaseUrl, timeout: 10000, headers, params });
+  tvClient = axios.create({ baseURL: env.tmdbBaseUrl, timeout: 10000, headers, params });
+  tvClientKey = keySig;
+  return tvClient;
 };
 
-const fetchTmdbTv = async (endpoint, params = {}, ttlSeconds = env.tmdbCacheTtl) => {
+const fetchTmdbTv = async (endpoint, params = {}, ttlSeconds = env.popularCacheTtl) => {
+  const effectiveTtl = endpoint.includes('/watch/providers')
+    ? env.streamingCacheTtl
+    : /^\/tv\/\d+$/.test(endpoint)
+    ? env.movieDetailsCacheTtl
+    : endpoint.includes('/trending/')
+    ? env.trendingCacheTtl
+    : ttlSeconds;
+
   const cacheKey = `tv:${endpoint}:${JSON.stringify(params)}`;
   const cached = tmdbCache.get(cacheKey);
   if (cached) return cached;
+  if (inFlightTv.has(cacheKey)) return inFlightTv.get(cacheKey);
 
   const client = getTmdbClient();
-  let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const { data } = await client.get(endpoint, { params });
-      tmdbCache.set(cacheKey, data, ttlSeconds);
-      return data;
-    } catch (err) {
-      lastErr = err;
-      const transient = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.response?.status >= 500;
-      if (attempt < 2 && transient) {
-        await new Promise((r) => setTimeout(r, 250));
-        continue;
+  const promise = (async () => {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const { data } = await client.get(endpoint, { params });
+        tmdbCache.set(cacheKey, data, effectiveTtl);
+        return data;
+      } catch (err) {
+        lastErr = err;
+        const transient = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.response?.status >= 500;
+        if (attempt < 2 && transient) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        break;
       }
-      break;
     }
-  }
 
-  const status = lastErr?.response?.status;
-  const msg = lastErr?.response?.data?.status_message || lastErr?.message || 'TMDB TV request failed';
-  safeLogEvent({ eventType: 'api_error', service: 'tmdb', status: 'error', errorMessage: `${endpoint}: ${msg}` });
-  if (status === 404) throw new AppError('Web series not found on TMDB', 404, 'SERIES_NOT_FOUND');
-  throw new AppError(`TMDB TV error: ${msg}`, 502, 'TMDB_ERROR');
+    const status = lastErr?.response?.status;
+    const msg = lastErr?.response?.data?.status_message || lastErr?.message || 'TMDB TV request failed';
+    safeLogEvent({ eventType: 'api_error', service: 'tmdb', status: 'error', errorMessage: `${endpoint}: ${msg}` });
+    if (status === 404) throw new AppError('Web series not found on TMDB', 404, 'SERIES_NOT_FOUND');
+    throw new AppError(`TMDB TV error: ${msg}`, 502, 'TMDB_ERROR');
+  })().finally(() => inFlightTv.delete(cacheKey));
+
+  inFlightTv.set(cacheKey, promise);
+  return promise;
 };
 
 export const resolveProviderOfficialUrl = (providerName, tmdbLink) => {

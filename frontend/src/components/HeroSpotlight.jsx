@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Sparkles, Play, Compass, Star, ChevronLeft, ChevronRight, Pause } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { getBackdropUrl } from '../utils/image';
+import { getBackdropUrl, getPosterUrl } from '../utils/image';
 
 const ARTWORK_POSTERS = [
   { src: '/posters/poster-noir.jpg', label: 'Noir Mystery', mood: 'Curious' },
@@ -55,7 +55,7 @@ export const HeroSpotlight = ({ featured, featuredList = [] }) => {
   const hasLiveSlides = slides.length > 0;
   const currentSlide = hasLiveSlides ? slides[activeIndex % slides.length] : null;
   const isOmdbSlide = currentSlide?.dataSource === 'omdb';
-  const backdrop = currentSlide && !isOmdbSlide ? getBackdropUrl(currentSlide, 'original') : null;
+  const backdrop = currentSlide && !isOmdbSlide ? getBackdropUrl(currentSlide, 'w1280') : null;
 
   useEffect(() => {
     if (slides.length <= 1 || paused) return;
@@ -70,9 +70,9 @@ export const HeroSpotlight = ({ featured, featuredList = [] }) => {
 
   // Use REAL live movie posters in the drifting wall whenever available, otherwise bespoke cinema artworks
   const livePosters = featuredList
-    .filter((m) => m?.posterUrl)
+    .filter((m) => m?.posterUrl || m?.posterPath)
     .slice(0, 12)
-    .map((m) => ({ src: m.posterUrl, label: m.title, mood: m.genres?.[0] || 'Cinema' }));
+    .map((m) => ({ src: getPosterUrl(m, 'w342'), label: m.title, mood: m.genres?.[0] || 'Cinema' }));
 
   const wallPool = livePosters.length >= 6 ? livePosters : ARTWORK_POSTERS;
   const pick = (offset) => [
@@ -97,6 +97,11 @@ export const HeroSpotlight = ({ featured, featuredList = [] }) => {
             key={currentSlide.tmdbId}
             src={backdrop}
             alt={currentSlide.title}
+            width={1280}
+            height={720}
+            loading="eager"
+            decoding="sync"
+            fetchPriority="high"
             initial={{ opacity: 0, scale: 1.04 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}

@@ -13,6 +13,7 @@ const NAV_LINKS = [
   { to: '/hollywood', label: 'Hollywood' },
   { to: '/series', label: 'Series' },
   { to: '/free-movies', label: 'Free Movies' },
+  { to: '/downloads', label: 'Downloads' },
   { to: '/ai-finder', label: 'AI Finder' },
   { to: '/trending', label: 'Trending' },
   { to: '/watchlist', label: 'Watchlist' },
@@ -39,14 +40,14 @@ export const Navbar = () => {
           <BrandMark />
         </Link>
 
-        <nav className="hidden xl:flex items-center gap-3.5 2xl:gap-5 shrink-0">
+        <nav className="hidden xl:flex items-center gap-2.5 2xl:gap-4 shrink-0">
           {NAV_LINKS.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
               end={link.end}
               className={({ isActive }) =>
-                `text-[12.5px] 2xl:text-[13px] font-medium whitespace-nowrap transition-colors relative py-1 ${
+                `text-[12px] 2xl:text-[13px] font-medium whitespace-nowrap transition-colors relative py-1 ${
                   isActive
                     ? 'text-cinema-gold'
                     : 'text-cinema-muted hover:text-cinema-ink'
@@ -59,7 +60,7 @@ export const Navbar = () => {
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-2.5 flex-1 xl:flex-initial justify-end min-w-0">
-          <div className="hidden md:block w-40 lg:w-44 xl:w-40 2xl:w-60 shrink-0">
+          <div className="hidden md:block w-36 lg:w-40 xl:w-36 2xl:w-56 shrink-0">
             <GlobalSearch />
           </div>
 

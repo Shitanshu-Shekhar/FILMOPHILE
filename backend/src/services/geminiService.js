@@ -41,16 +41,20 @@ const callGeminiJson = async ({ prompt, systemInstruction, userId = null, purpos
   if (!ai) return { ok: false, data: null, reason: 'GEMINI_NOT_CONFIGURED' };
 
   const startedAt = Date.now();
+  const timeoutMs = 12000;
   try {
-    const response = await ai.models.generateContent({
-      model: env.geminiModel,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        temperature: 0.35,
-      },
-    });
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: env.geminiModel,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          temperature: 0.35,
+        },
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), timeoutMs)),
+    ]);
     const rawText = response.text || '';
     const parsed = extractJson(rawText);
     safeLogEvent({
@@ -238,16 +242,15 @@ Return JSON with keys:
 export const rankCandidatesWithGemini = async ({ candidates, userInput, interpretedIntent, userProfile, maxResults = 10, userId = null }) => {
   if (!candidates.length) return { ok: false, rankings: [] };
 
-  const compactCandidates = candidates.slice(0, 32).map((m) => ({
+  const compactCandidates = candidates.slice(0, 24).map((m) => ({
     tmdbId: m.tmdbId,
     title: m.title,
     year: m.releaseYear,
     industry: m.industry,
-    language: m.language,
     genres: m.genres,
     rating: m.rating,
     voteCount: m.voteCount,
-    overview: (m.overview || '').slice(0, 240),
+    overview: (m.overview || '').slice(0, 160),
   }));
 
   const systemInstruction = `You are FILMOPHILE, a master film curator.

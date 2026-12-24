@@ -1,3 +1,4 @@
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bookmark, Star, Film, Play } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -5,10 +6,11 @@ import { getPosterUrl } from '../utils/image';
 import { useWatchlist } from '../context/WatchlistContext';
 import { useTrailer } from '../context/TrailerContext';
 
-export const MovieCard = ({ movie, matchScore, explanation, moodTag, fluid = false }) => {
+const MovieCardInner = ({ movie, matchScore, explanation, moodTag, fluid = false }) => {
   const { isInWatchlist, toggleWatchlist } = useWatchlist();
   const { openTrailer } = useTrailer();
-  const poster = getPosterUrl(movie, 'w500');
+  const poster = getPosterUrl(movie, 'w342');
+  const [imgFailed, setImgFailed] = useState(false);
   const saved = isInWatchlist(movie.tmdbId);
   const year = movie.releaseYear || (movie.releaseDate ? movie.releaseDate.slice(0, 4) : null);
   const primaryGenre = movie.genres?.[0];
@@ -27,11 +29,15 @@ export const MovieCard = ({ movie, matchScore, explanation, moodTag, fluid = fal
     >
       <Link to={`/movie/${movie.tmdbId}`} className="group block focus:outline-none">
         <div className="relative aspect-[2/3] w-full rounded-md overflow-hidden bg-cinema-elevated border border-cinema-border/70 shadow-poster">
-          {poster ? (
+          {poster && !imgFailed ? (
             <img
               src={poster}
               alt={movie.title}
+              width={342}
+              height={513}
               loading="lazy"
+              decoding="async"
+              onError={() => setImgFailed(true)}
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
             />
           ) : (
@@ -113,3 +119,5 @@ export const MovieCard = ({ movie, matchScore, explanation, moodTag, fluid = fal
     </motion.div>
   );
 };
+
+export const MovieCard = memo(MovieCardInner);

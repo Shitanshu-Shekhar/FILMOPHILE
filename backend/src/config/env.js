@@ -32,9 +32,13 @@ export const env = {
 
   defaultRegion: (process.env.DEFAULT_REGION || 'IN').toUpperCase(),
 
-  tmdbCacheTtl: Number(process.env.TMDB_CACHE_TTL) || 900,
-  aiCacheTtl: Number(process.env.AI_CACHE_TTL) || 1800,
-  streamingCacheTtl: Number(process.env.STREAMING_CACHE_TTL) || 86400,
+  tmdbCacheTtl: Number(process.env.TMDB_CACHE_TTL) || 3600,
+  trendingCacheTtl: Number(process.env.TRENDING_CACHE_TTL) || 1800, // 30 min
+  popularCacheTtl: Number(process.env.POPULAR_CACHE_TTL) || 3600, // 1 hour
+  movieDetailsCacheTtl: Number(process.env.MOVIE_DETAILS_CACHE_TTL) || 86400, // 24 hours
+  genreCacheTtl: Number(process.env.GENRE_CACHE_TTL) || 604800, // 7 days
+  aiCacheTtl: Number(process.env.AI_CACHE_TTL) || 3600, // 1 hour
+  streamingCacheTtl: Number(process.env.STREAMING_CACHE_TTL) || 43200, // 12 hours
 };
 
 export const isTmdbConfigured = () => Boolean(env.tmdbApiKey || env.tmdbReadAccessToken);

@@ -16,6 +16,12 @@ import {
 } from '../services/youtubeService.js';
 import { getMovieDetails } from '../services/tmdbService.js';
 import { safeLogEvent } from '../services/analyticsService.js';
+import { streamingCache } from '../utils/cache.js';
+
+const FREE_CARD_SELECT =
+  'tmdbId imdbId imdbRating imdbRatingSource sourceType youtubeVideoId watchUrl platform title channelName industry language originalLanguage genre categories releaseYear runtime youtubeDurationMinutes rating posterUrl thumbnailUrl viewCount isRightsVerified isApproved isFree availabilityType embeddable availableInIndia availabilityStatus createdAt';
+const FREE_CATS_CACHE_KEY = 'free-movies:public-shelves:v2';
+const invalidateFreeShelvesCache = () => streamingCache.delete(FREE_CATS_CACHE_KEY);
 
 // Strict public visibility gate:
 // - ONLY approved, rights-verified, free / free-with-ads, India-accessible entries
@@ -200,10 +206,11 @@ export const listPublicFreeMovies = asyncHandler(async (req, res) => {
   const skip = (pageNum - 1) * pageSize;
 
   const [results, totalResults] = await Promise.all([
-    FreeMovie.find(query).sort(sort).skip(skip).limit(pageSize).lean(),
+    FreeMovie.find(query).select(FREE_CARD_SELECT).sort(sort).skip(skip).limit(pageSize).lean(),
     FreeMovie.countDocuments(query),
   ]);
 
+  res.set('Cache-Control', 'public, max-age=180, stale-while-revalidate=300');
   res.json({
     success: true,
     data: {
@@ -246,12 +253,11 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
     });
   }
 
-  const regionalOr = [
-    { categories: 'regional' },
-    { industry: { $in: ['Regional', 'South Indian'] } },
-    { originalLanguage: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
-    { language: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
-  ];
+  const cachedShelves = streamingCache.get(FREE_CATS_CACHE_KEY);
+  if (cachedShelves) {
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    return res.json({ success: true, data: cachedShelves });
+  }
 
   const [
     trending,
@@ -260,36 +266,22 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
     bollywoodClassics,
     hollywood,
     hindiDubbed,
-    southIndian,
-    regional,
-    punjabi,
-    tamil,
-    telugu,
-    malayalam,
-    kannada,
     classic,
     totalApproved,
     platformAgg,
     languageAgg,
   ] = await Promise.all([
-    FreeMovie.find(PUBLIC_FILTER).sort({ viewCount: -1, imdbRating: -1, rating: -1 }).limit(16).lean(),
-    FreeMovie.find(PUBLIC_FILTER).sort({ createdAt: -1, releaseYear: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'bollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find(PUBLIC_FILTER).select(FREE_CARD_SELECT).sort({ viewCount: -1, imdbRating: -1, rating: -1 }).limit(16).lean(),
+    FreeMovie.find(PUBLIC_FILTER).select(FREE_CARD_SELECT).sort({ createdAt: -1, releaseYear: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'bollywood' }).select(FREE_CARD_SELECT).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
     FreeMovie.find({
       ...PUBLIC_FILTER,
       categories: 'bollywood',
       releaseYear: { $lte: 2008 },
-    }).sort({ imdbRating: -1, rating: -1, viewCount: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hindi-dubbed' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'south-indian' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: regionalOr }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'punjabi' }, { originalLanguage: 'pa' }, { language: 'pa' }] }).sort({ viewCount: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'tamil' }, { originalLanguage: 'ta' }] }).sort({ viewCount: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'telugu' }, { originalLanguage: 'te' }] }).sort({ viewCount: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'malayalam' }, { originalLanguage: 'ml' }] }).sort({ viewCount: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'kannada' }, { originalLanguage: 'kn' }] }).sort({ viewCount: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'classic' }).sort({ imdbRating: -1, rating: -1, releaseYear: 1 }).limit(16).lean(),
+    }).select(FREE_CARD_SELECT).sort({ imdbRating: -1, rating: -1, viewCount: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hollywood' }).select(FREE_CARD_SELECT).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hindi-dubbed' }).select(FREE_CARD_SELECT).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'classic' }).select(FREE_CARD_SELECT).sort({ imdbRating: -1, rating: -1, releaseYear: 1 }).limit(16).lean(),
     FreeMovie.countDocuments(PUBLIC_FILTER),
     FreeMovie.aggregate([
       { $match: PUBLIC_FILTER },
@@ -314,32 +306,33 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
     ]),
   ]);
 
-  res.json({
-    success: true,
-    data: {
-      youtubeConfigured: isYoutubeConfigured(),
-      totalApproved,
-      officialPlatforms: OFFICIAL_FREE_PLATFORMS_IN,
-      platforms: platformAgg.filter((p) => p._id).map((p) => ({ name: p._id, count: p.count })),
-      languages: languageAgg.filter((l) => l._id && !EXCLUDED_PUBLIC_LANGUAGES.includes(l._id)).map((l) => ({ code: l._id, count: l.count })),
-      categories: {
-        trending,
-        recentlyAdded,
-        bollywood,
-        bollywoodClassics,
-        hollywood,
-        hindiDubbed,
-        southIndian: [],
-        regional: [],
-        punjabi: [],
-        tamil: [],
-        telugu: [],
-        malayalam: [],
-        kannada: [],
-        classic,
-      },
+  const shelvesPayload = {
+    youtubeConfigured: isYoutubeConfigured(),
+    totalApproved,
+    officialPlatforms: OFFICIAL_FREE_PLATFORMS_IN,
+    platforms: platformAgg.filter((p) => p._id).map((p) => ({ name: p._id, count: p.count })),
+    languages: languageAgg.filter((l) => l._id && !EXCLUDED_PUBLIC_LANGUAGES.includes(l._id)).map((l) => ({ code: l._id, count: l.count })),
+    categories: {
+      trending,
+      recentlyAdded,
+      bollywood,
+      bollywoodClassics,
+      hollywood,
+      hindiDubbed,
+      southIndian: [],
+      regional: [],
+      punjabi: [],
+      tamil: [],
+      telugu: [],
+      malayalam: [],
+      kannada: [],
+      classic,
     },
-  });
+  };
+
+  streamingCache.set(FREE_CATS_CACHE_KEY, shelvesPayload, 600); // 10 min backend cache
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.json({ success: true, data: shelvesPayload });
 });
 
 export const dynamicYoutubeSearch = asyncHandler(async (req, res) => {
@@ -831,6 +824,7 @@ export const adminCreateFreeMovie = asyncHandler(async (req, res) => {
     metadata: { action: 'admin_free_movie_saved', isApproved, isRightsVerified },
   });
 
+  invalidateFreeShelvesCache();
   res.status(201).json({ success: true, data: doc });
 });
 
@@ -887,6 +881,7 @@ export const adminUpdateFreeMovie = asyncHandler(async (req, res) => {
   movie.lastVerifiedAt = new Date();
   await movie.save();
 
+  invalidateFreeShelvesCache();
   res.json({ success: true, data: movie });
 });
 
@@ -909,5 +904,6 @@ export const adminRecheckFreeMovie = asyncHandler(async (req, res) => {
 
 export const adminDeleteFreeMovie = asyncHandler(async (req, res) => {
   await FreeMovie.deleteOne({ _id: req.params.id });
+  invalidateFreeShelvesCache();
   res.json({ success: true, message: 'Free movie listing removed.' });
 });

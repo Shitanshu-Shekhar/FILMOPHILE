@@ -45,6 +45,8 @@ export const home = asyncHandler(async (req, res) => {
     } catch {
       recommendedForYou = [];
     }
+  } else {
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   }
   return res.json({
     success: true,
@@ -57,11 +59,13 @@ export const home = asyncHandler(async (req, res) => {
 
 export const bollywood = asyncHandler(async (req, res) => {
   const sections = useOmdbFallback() ? await getOmdbBollywoodSections() : await getBollywoodSections();
+  res.set('Cache-Control', 'public, max-age=600, stale-while-revalidate=1800');
   res.json({ success: true, data: sections });
 });
 
 export const hollywood = asyncHandler(async (req, res) => {
   const sections = useOmdbFallback() ? await getOmdbHollywoodSections() : await getHollywoodSections();
+  res.set('Cache-Control', 'public, max-age=600, stale-while-revalidate=1800');
   res.json({ success: true, data: sections });
 });
 
@@ -111,6 +115,7 @@ export const trending = asyncHandler(async (req, res) => {
   }
 
   const data = await getTrendingMovies({ timeWindow: window, page });
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   return res.json({ success: true, data });
 });
 
@@ -230,6 +235,7 @@ export const whereToWatch = asyncHandler(async (req, res) => {
   const region = req.query.region || 'IN';
 
   const data = await getWhereToWatch({ tmdbId, title, releaseYear, region });
+  res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=7200');
   return res.json({ success: true, data });
 });
 

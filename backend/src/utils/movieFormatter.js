@@ -38,7 +38,7 @@ export const normalizeMovieCard = (raw) => {
     originalTitle: raw.original_title || raw.title || '',
     overview: raw.overview || '',
     posterPath: raw.poster_path || null,
-    posterUrl: buildImageUrl(raw.poster_path, 'w500'),
+    posterUrl: buildImageUrl(raw.poster_path, 'w342'),
     backdropPath: raw.backdrop_path || null,
     backdropUrl: buildImageUrl(raw.backdrop_path, 'w1280'),
     releaseDate,
@@ -119,6 +119,7 @@ export const normalizeMovieDetails = (raw, omdbData = null) => {
 
   return {
     ...base,
+    posterUrl: buildImageUrl(raw.poster_path, 'w500'),
     tagline: raw.tagline || '',
     runtime: raw.runtime || null,
     status: raw.status || '',

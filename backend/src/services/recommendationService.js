@@ -300,7 +300,7 @@ export const generateMoodRecommendations = async (input, userId = null) => {
   const preRanked = rawPool
     .map((m) => ({ movie: m, baseScore: scoreCandidate(m, interpretedIntent, input, profile) }))
     .sort((a, b) => b.baseScore - a.baseScore)
-    .slice(0, 32)
+    .slice(0, 24)
     .map((x) => x.movie);
 
   const candidateById = new Map(preRanked.map((m) => [m.tmdbId, m]));
@@ -395,6 +395,15 @@ export const generateMoodRecommendations = async (input, userId = null) => {
  * Ask Filmophile conversational assistant grounded strictly in TMDB data.
  */
 export const handleAskFilmophile = async ({ message, history = [], userId = null }) => {
+  // Cache identical first-turn or repeated Ask Filmophile queries to cut redundant Gemini calls
+  const trimmedMsg = String(message || '').trim().toLowerCase();
+  const canCache = history.length === 0 && trimmedMsg.length >= 4;
+  const chatCacheKey = canCache ? hashKey('ask-chat', { q: trimmedMsg, userId: userId || 'anon', omdbOnly: !isTmdbConfigured() }) : null;
+  if (chatCacheKey) {
+    const cachedChat = aiCache.get(chatCacheKey);
+    if (cachedChat) return { ...cachedChat, cached: true };
+  }
+
   if (!isTmdbConfigured() && isOmdbConfigured()) {
     const interpreted = await interpretPreferencesWithGemini({ prompt: message }, null, userId);
     const aiSuggest = await suggestTitlesWithGemini({
@@ -403,7 +412,7 @@ export const handleAskFilmophile = async ({ message, history = [], userId = null
       userId,
     });
     const verified = aiSuggest.ok ? await verifyTitlesWithOmdb(aiSuggest.suggestions.slice(0, 6)) : [];
-    return {
+    const out = {
       reply:
         aiSuggest.reply ||
         (verified.length
@@ -414,6 +423,8 @@ export const handleAskFilmophile = async ({ message, history = [], userId = null
       dataSource: 'omdb',
       interpretedIntent: interpreted,
     };
+    if (chatCacheKey) aiCache.set(chatCacheKey, out, env.aiCacheTtl);
+    return out;
   }
 
   const { profile, excludedTmdbIds } = await loadUserContext(userId);
@@ -485,12 +496,14 @@ export const handleAskFilmophile = async ({ message, history = [], userId = null
     }).catch(() => {});
   }
 
-  return {
+  const chatResult = {
     reply,
     movies: selectedMovies,
     engineUsed,
     interpretedIntent: interpreted,
   };
+  if (chatCacheKey) aiCache.set(chatCacheKey, chatResult, env.aiCacheTtl);
+  return chatResult;
 };
 
 /**

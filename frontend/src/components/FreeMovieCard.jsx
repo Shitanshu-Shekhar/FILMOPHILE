@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Play, Star, ShieldCheck, Clock, Film, ExternalLink } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -11,7 +11,7 @@ const LANG_LABELS = {
   zh: 'Chinese',
 };
 
-export const FreeMovieCard = ({ movie, fluid = false }) => {
+const FreeMovieCardInner = ({ movie, fluid = false }) => {
   // Ordered fallback chain so every movie card always displays a crisp, loaded image
   const candidates = useMemo(() => {
     const list = [];
@@ -58,6 +58,9 @@ export const FreeMovieCard = ({ movie, fluid = false }) => {
             <img
               src={artwork}
               alt={movie.title}
+              width={342}
+              height={513}
+              loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
               onError={() => {
@@ -158,3 +161,5 @@ export const FreeMovieCard = ({ movie, fluid = false }) => {
     </motion.div>
   );
 };
+
+export const FreeMovieCard = memo(FreeMovieCardInner);

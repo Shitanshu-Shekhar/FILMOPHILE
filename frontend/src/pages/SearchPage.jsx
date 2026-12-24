@@ -22,22 +22,22 @@ export const SearchPage = () => {
       setData(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     moviesApi
-      .search(query.trim(), page)
+      .search(query.trim(), page, { signal: controller.signal })
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!controller.signal.aborted) setData(res);
       })
       .catch((err) => {
-        if (!cancelled) setError(err);
+        if (!controller.signal.aborted && err?.code !== 'ERR_CANCELED') setError(err);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [query, page]);
 

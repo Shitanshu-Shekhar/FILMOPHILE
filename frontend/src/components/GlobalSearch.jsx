@@ -31,25 +31,27 @@ export const GlobalSearch = ({ onNavigate }) => {
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     moviesApi
-      .search(debounced.trim(), 1)
+      .search(debounced.trim(), 1, { signal: controller.signal })
       .then((data) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setResults((data.results || []).slice(0, 6));
           setOpen(true);
         }
       })
-      .catch(() => {
-        if (!cancelled) setResults([]);
+      .catch((err) => {
+        if (!controller.signal.aborted && err?.code !== 'ERR_CANCELED') {
+          setResults([]);
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [debounced]);
 

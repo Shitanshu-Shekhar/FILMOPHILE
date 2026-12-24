@@ -229,6 +229,15 @@ freeMovieSchema.index({
   availabilityType: 1,
   createdAt: -1,
 });
+freeMovieSchema.index({
+  isApproved: 1,
+  isRightsVerified: 1,
+  isFree: 1,
+  availabilityStatus: 1,
+  availabilityType: 1,
+  viewCount: -1,
+  imdbRating: -1,
+});
 freeMovieSchema.index(
   { title: 'text', channelName: 'text', platform: 'text', overview: 'text' },
   { default_language: 'none', language_override: 'textSearchLanguage' }

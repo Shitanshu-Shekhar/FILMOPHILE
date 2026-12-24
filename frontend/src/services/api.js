@@ -21,6 +21,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
+      return Promise.reject({ status: 0, code: 'ERR_CANCELED', message: 'Request canceled', details: null });
+    }
     const payload = error.response?.data;
     const normalized = {
       status: error.response?.status || 0,

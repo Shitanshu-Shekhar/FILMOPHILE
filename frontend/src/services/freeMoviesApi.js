@@ -1,7 +1,9 @@
 import api from './api';
+import { cachedRequest } from '../utils/clientCache';
 
 export const freeMoviesApi = {
-  categories: () => api.get('/free-movies/categories').then((r) => r.data.data),
+  categories: () =>
+    cachedRequest('free-movies:categories', () => api.get('/free-movies/categories').then((r) => r.data.data), 5 * 60 * 1000),
   list: (params) => api.get('/free-movies', { params }).then((r) => r.data.data),
   youtubeSearch: (params) => api.get('/free-movies/youtube-search', { params }).then((r) => r.data.data),
   suggestions: (q) => api.get('/free-movies/suggestions', { params: { q } }).then((r) => r.data.data),

@@ -1,9 +1,13 @@
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Star, ExternalLink, Layers, Tv } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { safeExternalUrl } from '../utils/formatters';
+import { getPosterUrl } from '../utils/image';
 
-export const SeriesCard = ({ series, fluid = false }) => {
+const SeriesCardInner = ({ series, fluid = false }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const poster = getPosterUrl(series, 'w342');
   const provider = series.primaryProvider || series.providers?.[0] || null;
   const watchUrl = safeExternalUrl(provider?.officialUrl);
   const seasonLabel = series.numberOfSeasons
@@ -18,11 +22,15 @@ export const SeriesCard = ({ series, fluid = false }) => {
     >
       <Link to={`/series/${series.tvId}`} className="group block focus:outline-none">
         <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-cinema-elevated border border-cinema-border shadow-poster">
-          {series.posterUrl ? (
+          {poster && !imgFailed ? (
             <img
-              src={series.posterUrl}
+              src={poster}
               alt={series.title}
+              width={342}
+              height={513}
               loading="lazy"
+              decoding="async"
+              onError={() => setImgFailed(true)}
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.05]"
             />
           ) : (
@@ -117,3 +125,5 @@ export const SeriesCard = ({ series, fluid = false }) => {
     </motion.div>
   );
 };
+
+export const SeriesCard = memo(SeriesCardInner);
