@@ -12,12 +12,16 @@ import {
   AlertTriangle,
   Clock,
   Star,
+  Film,
+  Play,
 } from 'lucide-react';
 import { freeMoviesApi } from '../services/freeMoviesApi';
+import { moviesApi } from '../services/moviesApi';
 import { FreeMovieCard } from '../components/FreeMovieCard';
 import { CarouselSkeleton } from '../components/Skeletons';
 import { useDebounce } from '../hooks/useDebounce';
 import { useAuth } from '../context/AuthContext';
+import { useTrailer } from '../context/TrailerContext';
 import { GENRES, LANGUAGES } from '../utils/constants';
 import { formatRuntime } from '../utils/formatters';
 
@@ -142,20 +146,80 @@ const UnverifiedYouTubeCard = ({ item }) => (
   </article>
 );
 
+// Strictly non-free TMDB fallback card shown when YouTube live search hits quota/rate limits
+const TmdbFallbackCard = ({ movie, onTrailer }) => (
+  <article className="cinema-card rounded-xl overflow-hidden flex flex-col border-cinema-border/90 hover:border-cinema-gold/50 transition-colors">
+    <div className="flex gap-3 p-3.5">
+      {movie.posterUrl ? (
+        <img
+          src={movie.posterUrl}
+          alt={movie.title}
+          loading="lazy"
+          className="w-20 h-28 rounded-lg object-cover border border-cinema-border shrink-0"
+        />
+      ) : (
+        <div className="w-20 h-28 rounded-lg bg-cinema-elevated border border-cinema-border flex items-center justify-center shrink-0">
+          <Film className="w-6 h-6 text-cinema-muted opacity-50" />
+        </div>
+      )}
+      <div className="min-w-0 flex-1 flex flex-col justify-between">
+        <div>
+          <h4 className="font-serif text-lg text-cinema-ink leading-tight line-clamp-2">{movie.title}</h4>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-cinema-muted mt-1">
+            {movie.releaseYear && <span>{movie.releaseYear}</span>}
+            {movie.rating > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-cinema-gold">
+                <Star className="w-2.5 h-2.5 fill-current" /> {movie.rating.toFixed(1)} TMDB
+              </span>
+            )}
+          </div>
+          {movie.overview && (
+            <p className="text-[11px] text-cinema-muted line-clamp-2 mt-1.5 leading-relaxed">
+              {movie.overview}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+
+    <div className="px-3.5 pb-3.5 pt-2 border-t border-cinema-border/60 flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => onTrailer(movie)}
+        className="btn-secondary flex-1 py-1.5 rounded-full text-[11px] inline-flex items-center justify-center gap-1"
+      >
+        <Play className="w-3 h-3 fill-current" /> Trailer
+      </button>
+      <Link
+        to={`/movie/${movie.tmdbId}`}
+        className="btn-gold flex-1 py-1.5 rounded-full text-[11px] inline-flex items-center justify-center gap-1"
+      >
+        Where to Watch →
+      </Link>
+    </div>
+  </article>
+);
+
 export const FreeMoviesPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCat = searchParams.get('category') || 'all';
   const { isAdmin } = useAuth();
+  const { openTrailer } = useTrailer();
   const navigate = useNavigate();
 
   const [category, setCategory] = useState(initialCat);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
-  // 500ms debounce to respect YouTube Data API v3 quota
-  const debouncedSearch = useDebounce(searchInput, 500);
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  // Instant zero-quota MongoDB suggestions (300ms); longer 1000ms idle pause for YouTube API quota protection
+  const debouncedSuggest = useDebounce(searchInput, 300);
+  const debouncedSearch = useDebounce(searchInput, 1000);
+  const activeQuery = (submittedQuery || debouncedSearch).trim();
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchRef = useRef(null);
+  const searchSeqRef = useRef(0);
+  const lastSearchKeyRef = useRef('');
 
   const [shelves, setShelves] = useState(null);
   const [listData, setListData] = useState(null);
@@ -167,13 +231,15 @@ export const FreeMoviesPage = () => {
     loadingMore: false,
     verified: [],
     unverified: [],
+    tmdbFallback: [],
     nextPageToken: null,
     queryUsed: '',
     error: '',
+    ytWarning: '',
     searched: false,
   });
 
-  const isSearching = debouncedSearch.trim().length >= 2;
+  const isSearching = activeQuery.length >= 2 && (submittedQuery.trim().length >= 2 || activeQuery.length >= 3);
   const isFiltered =
     category !== 'all' ||
     Boolean(
@@ -199,15 +265,15 @@ export const FreeMoviesPage = () => {
   }, []);
 
   useEffect(() => {
-    if (debouncedSearch.trim().length < 2) {
+    if (debouncedSuggest.trim().length < 2) {
       setSuggestions([]);
       return;
     }
     freeMoviesApi
-      .suggestions(debouncedSearch.trim())
+      .suggestions(debouncedSuggest.trim())
       .then(setSuggestions)
       .catch(() => setSuggestions([]));
-  }, [debouncedSearch]);
+  }, [debouncedSuggest]);
 
   // Load curated MongoDB catalog shelves or filtered DB list
   const loadCatalog = useCallback(async () => {
@@ -244,33 +310,44 @@ export const FreeMoviesPage = () => {
     loadCatalog();
   }, [loadCatalog]);
 
-  // Dynamic YouTube Data API v3 search whenever user searches a movie name
+  // Dynamic YouTube Data API v3 search whenever user submits or pauses on a full movie title
   const runYoutubeSearch = useCallback(
-    async (pageToken = '', append = false) => {
-      const q = debouncedSearch.trim();
+    async (pageToken = '', append = false, queryOverride = '', force = false) => {
+      const q = (queryOverride || activeQuery).trim();
       if (q.length < 2) {
+        lastSearchKeyRef.current = '';
         setYtSearch({
           loading: false,
           loadingMore: false,
           verified: [],
           unverified: [],
+          tmdbFallback: [],
           nextPageToken: null,
           queryUsed: '',
           error: '',
+          ytWarning: '',
           searched: false,
         });
         return;
       }
 
+      const searchKey = `${q.toLowerCase()}|${filters.industry}|${filters.language}|${filters.genre}|${filters.yearFrom}|${filters.yearTo}|${filters.duration}`;
+      if (!append && !force && lastSearchKeyRef.current === searchKey) {
+        return;
+      }
+      if (!append) lastSearchKeyRef.current = searchKey;
+
+      const seq = ++searchSeqRef.current;
       setYtSearch((prev) => ({
         ...prev,
         loading: !append,
         loadingMore: append,
         error: '',
+        ytWarning: '',
       }));
 
       try {
-        // Also search local MongoDB verified catalog in parallel; never drop verified results if YouTube hits quota
+        // Run YouTube live search + zero-quota MongoDB verified search in parallel
         const [ytOutcome, dbOutcome] = await Promise.allSettled([
           freeMoviesApi.youtubeSearch({
             q,
@@ -295,14 +372,24 @@ export const FreeMoviesPage = () => {
               }),
         ]);
 
+        if (seq !== searchSeqRef.current) return;
+
         const ytRes = ytOutcome.status === 'fulfilled' ? ytOutcome.value : null;
         const dbRes = dbOutcome.status === 'fulfilled' ? dbOutcome.value : { results: [] };
         const ytError = ytOutcome.status === 'rejected'
           ? (ytOutcome.reason?.message || 'Live YouTube search is temporarily unavailable.')
           : '';
 
-        if (!ytRes && !append && (dbRes.results || []).length === 0) {
-          throw new Error(ytError);
+        // If YouTube live search hits quota/error, fetch real TMDB matches so user NEVER hits a dead end!
+        let tmdbFallback = [];
+        if (!ytRes && !append) {
+          try {
+            const tmdbRes = await moviesApi.search(q, 1);
+            tmdbFallback = (tmdbRes?.results || []).slice(0, 8);
+          } catch {
+            tmdbFallback = [];
+          }
+          if (seq !== searchSeqRef.current) return;
         }
 
         // Deduplicate verified free movies across MongoDB + YouTube matches
@@ -330,6 +417,7 @@ export const FreeMoviesPage = () => {
             loadingMore: false,
             verified: baseVerified,
             unverified: baseUnverified,
+            tmdbFallback: append ? prev.tmdbFallback : tmdbFallback,
             nextPageToken: ytRes?.nextPageToken || null,
             queryUsed: ytRes?.queryUsed || q,
             error: '',
@@ -338,6 +426,7 @@ export const FreeMoviesPage = () => {
           };
         });
       } catch (err) {
+        if (seq !== searchSeqRef.current) return;
         setYtSearch((prev) => ({
           ...prev,
           loading: false,
@@ -347,7 +436,7 @@ export const FreeMoviesPage = () => {
         }));
       }
     },
-    [debouncedSearch, filters.industry, filters.language, filters.genre, filters.yearFrom, filters.yearTo, filters.duration]
+    [activeQuery, filters.industry, filters.language, filters.genre, filters.yearFrom, filters.yearTo, filters.duration]
   );
 
   useEffect(() => {
@@ -359,13 +448,25 @@ export const FreeMoviesPage = () => {
         loadingMore: false,
         verified: [],
         unverified: [],
+        tmdbFallback: [],
         nextPageToken: null,
         queryUsed: '',
         error: '',
+        ytWarning: '',
         searched: false,
       });
     }
   }, [isSearching, runYoutubeSearch]);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    setShowSuggestions(false);
+    const trimmed = searchInput.trim();
+    if (trimmed.length >= 2) {
+      setSubmittedQuery(trimmed);
+      runYoutubeSearch('', false, trimmed, true);
+    }
+  };
 
   const selectCategory = (id) => {
     setCategory(id);
@@ -377,6 +478,8 @@ export const FreeMoviesPage = () => {
   const resetAll = () => {
     setCategory('all');
     setSearchInput('');
+    setSubmittedQuery('');
+    lastSearchKeyRef.current = '';
     setFilters(EMPTY_FILTERS);
     setSearchParams({});
   };
@@ -431,55 +534,67 @@ export const FreeMoviesPage = () => {
       {/* Dynamic Smart Search & Filters */}
       <div className="cinema-card rounded-xl p-4 sm:p-5 mb-9 space-y-4">
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-          <div ref={searchRef} className="relative flex-1 max-w-2xl">
-            <Search className="w-4 h-4 text-cinema-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => {
-                setSearchInput(e.target.value);
-                setShowSuggestions(true);
-              }}
-              onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
-              placeholder="Search any movie on YouTube & Filmophile (e.g. Welcome, Magadheera, Rockstar)..."
-              className="cinema-input w-full rounded-full pl-10 pr-24 py-2.5 text-sm"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput('');
-                  setSuggestions([]);
-                  setShowSuggestions(false);
+          <form ref={searchRef} onSubmit={handleSearchSubmit} className="relative flex-1 max-w-2xl flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-cinema-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setSubmittedQuery('');
+                  setShowSuggestions(true);
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs text-cinema-muted hover:text-cinema-gold transition-colors"
-                aria-label="Clear search"
-              >
-                {ytSearch.loading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-cinema-gold" /> : <X className="w-3.5 h-3.5" />}
-                <span>Clear</span>
-              </button>
-            )}
-            {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 mt-1.5 cinema-card rounded-xl shadow-poster z-30 overflow-hidden divide-y divide-cinema-border/60">
-                {suggestions.map((s) => (
-                  <button
-                    key={s._id}
-                    type="button"
-                    onClick={() => {
-                      setShowSuggestions(false);
-                      navigate(`/watch/${s._id}`);
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-cinema-elevated flex items-center gap-3 text-xs"
-                  >
-                    <PlayCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span className="font-medium text-cinema-ink truncate">{s.title}</span>
-                    {s.releaseYear && <span className="text-cinema-muted">{s.releaseYear}</span>}
-                    <span className="ml-auto text-[10px] text-emerald-500 font-semibold">FREE</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+                onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
+                placeholder="Search any movie (e.g. Welcome, YJHD)..."
+                className="cinema-input w-full rounded-full pl-10 pr-20 py-2.5 text-sm"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSubmittedQuery('');
+                    lastSearchKeyRef.current = '';
+                    setSuggestions([]);
+                    setShowSuggestions(false);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs text-cinema-muted hover:text-cinema-gold transition-colors"
+                  aria-label="Clear search"
+                >
+                  {ytSearch.loading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-cinema-gold" /> : <X className="w-3.5 h-3.5" />}
+                  <span>Clear</span>
+                </button>
+              )}
+              {showSuggestions && suggestions.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1.5 cinema-card rounded-xl shadow-poster z-30 overflow-hidden divide-y divide-cinema-border/60">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s._id}
+                      type="button"
+                      onClick={() => {
+                        setShowSuggestions(false);
+                        navigate(`/watch/${s._id}`);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-cinema-elevated flex items-center gap-3 text-xs"
+                    >
+                      <PlayCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="font-medium text-cinema-ink truncate">{s.title}</span>
+                      {s.releaseYear && <span className="text-cinema-muted">{s.releaseYear}</span>}
+                      <span className="ml-auto text-[10px] text-emerald-500 font-semibold">FREE</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={searchInput.trim().length < 2 || ytSearch.loading}
+              className="btn-gold px-4 py-2.5 rounded-full text-xs font-semibold shrink-0 disabled:opacity-50"
+            >
+              Search
+            </button>
+          </form>
 
           <div className="flex items-center gap-3">
             <span className="text-[11px] uppercase tracking-[0.14em] text-cinema-gold font-semibold inline-flex items-center gap-1.5">
@@ -587,32 +702,78 @@ export const FreeMoviesPage = () => {
                 Retry Search
               </button>
             </div>
-          ) : ytSearch.verified.length === 0 && ytSearch.unverified.length === 0 ? (
-            <div className="cinema-card rounded-2xl p-12 text-center max-w-lg mx-auto space-y-3">
-              <Search className="w-7 h-7 text-cinema-muted mx-auto opacity-60" />
-              <h3 className="font-serif text-3xl text-cinema-ink">No Results Found</h3>
-              <p className="text-xs text-cinema-muted">
-                No full-length movies matched &ldquo;{debouncedSearch}&rdquo; after filtering out trailers, clips, and short videos.
-              </p>
-              <button onClick={() => setSearchInput('')} className="btn-secondary px-5 py-2 rounded-full text-xs">
-                Clear Search
-              </button>
+          ) : ytSearch.verified.length === 0 && ytSearch.unverified.length === 0 && ytSearch.tmdbFallback.length === 0 ? (
+            <div className="cinema-card rounded-2xl p-12 text-center max-w-lg mx-auto space-y-4">
+              {ytSearch.ytWarning ? (
+                <>
+                  <AlertTriangle className="w-7 h-7 text-amber-400 mx-auto" />
+                  <h3 className="font-serif text-2xl text-cinema-ink">Live YouTube Search Temporarily Limited</h3>
+                  <p className="text-xs text-cinema-muted leading-relaxed">{ytSearch.ytWarning}</p>
+                  <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                    <a
+                      href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${activeQuery} full movie`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-gold px-5 py-2 rounded-full text-xs inline-flex items-center gap-1.5"
+                    >
+                      Search on YouTube <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <button onClick={() => runYoutubeSearch('', false, '', true)} className="btn-secondary px-5 py-2 rounded-full text-xs">
+                      Retry Search
+                    </button>
+                    <button onClick={resetAll} className="btn-secondary px-5 py-2 rounded-full text-xs">
+                      Browse Free Catalog
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Search className="w-7 h-7 text-cinema-muted mx-auto opacity-60" />
+                  <h3 className="font-serif text-3xl text-cinema-ink">No Results Found</h3>
+                  <p className="text-xs text-cinema-muted">
+                    No full-length movies matched &ldquo;{activeQuery}&rdquo; after filtering out trailers, clips, and short videos.
+                  </p>
+                  <button onClick={resetAll} className="btn-secondary px-5 py-2 rounded-full text-xs">
+                    Clear Search
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <>
               {ytSearch.ytWarning && (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-start gap-3 text-xs text-cinema-muted">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span>{ytSearch.ytWarning}</span>
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2.5 text-cinema-muted max-w-3xl">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>{ytSearch.ytWarning}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${activeQuery} full movie`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary px-3.5 py-1.5 rounded-full text-[11px] inline-flex items-center gap-1"
+                    >
+                      Search YouTube <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <button
+                      onClick={() => runYoutubeSearch('', false, '', true)}
+                      className="text-[11px] text-cinema-gold hover:underline px-1.5"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-cinema-muted">
                 <span>
-                  Dynamic YouTube query: <code className="text-cinema-gold">{ytSearch.queryUsed}</code>
+                  Search query: <code className="text-cinema-gold">{ytSearch.queryUsed}</code>
                 </span>
                 <span>
-                  {ytSearch.verified.length} verified free • {ytSearch.unverified.length} unverified YouTube results
+                  {ytSearch.verified.length} verified free
+                  {ytSearch.unverified.length > 0 ? ` • ${ytSearch.unverified.length} unverified YouTube results` : ''}
+                  {ytSearch.tmdbFallback.length > 0 ? ` • ${ytSearch.tmdbFallback.length} TMDB matches` : ''}
                 </span>
               </div>
 
@@ -628,6 +789,27 @@ export const FreeMoviesPage = () => {
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
                     {ytSearch.verified.map((movie) => (
                       <FreeMovieCard key={movie._id || movie.youtubeVideoId} movie={movie} fluid />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* 2. TMDB MATCHES & WHERE TO WATCH (Zero-quota fallback when YouTube live search hits quota) */}
+              {ytSearch.tmdbFallback.length > 0 && (
+                <section className="space-y-5">
+                  <div className="flex items-end justify-between gap-4">
+                    <div>
+                      <h2 className="font-serif text-3xl text-cinema-ink">
+                        Matching Movies &amp; Where to Watch ({ytSearch.tmdbFallback.length})
+                      </h2>
+                      <p className="text-xs text-cinema-muted mt-1">
+                        Verified TMDB metadata with official trailers and legal OTT availability in India. Not labeled FREE unless verified by Filmophile.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                    {ytSearch.tmdbFallback.map((movie) => (
+                      <TmdbFallbackCard key={movie.tmdbId} movie={movie} onTrailer={openTrailer} />
                     ))}
                   </div>
                 </section>

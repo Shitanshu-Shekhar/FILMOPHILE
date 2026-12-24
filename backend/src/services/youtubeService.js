@@ -4,6 +4,8 @@ import { streamingCache } from '../utils/cache.js';
 import { AppError } from '../utils/errors.js';
 import { searchMovies, getMovieDetails } from './tmdbService.js';
 import { safeLogEvent } from './analyticsService.js';
+import YoutubeSearchCache from '../models/YoutubeSearchCache.js';
+import { isDbReady } from '../config/db.js';
 
 const YT_BASE = 'https://www.googleapis.com/youtube/v3';
 
@@ -166,7 +168,7 @@ const ytGet = async (endpoint, params, ttlSeconds = 21600) => {
     });
     if (err.response?.status === 429 || /quota/i.test(message)) {
       throw new AppError(
-        'YouTube live search has temporarily reached its API quota limit. Verified free movies from Filmophile remain available below.',
+        'Live YouTube search has temporarily reached its API quota/rate limit. Showing verified Filmophile & TMDB matches instead.',
         429,
         'YOUTUBE_QUOTA_EXCEEDED'
       );
@@ -445,9 +447,9 @@ export const dynamicSearchYoutubeMovies = async ({
   country = 'IN',
 }) => {
   ensureYoutubeConfigured();
-  const rawQuery = String(query || '').trim();
+  const rawQuery = String(query || '').trim().replace(/\s+/g, ' ');
   if (rawQuery.length < 2) {
-    return { verified: [], unverified: [], nextPageToken: null, totalResults: 0, queryUsed: '' };
+    return { verified: [], unverified: [], nextPageToken: null, totalResults: 0, queryUsed: '', cached: false };
   }
 
   // Build intelligent full-movie search query
@@ -462,10 +464,36 @@ export const dynamicSearchYoutubeMovies = async ({
   if (!/full\s+movie/i.test(rawQuery)) tokens.push('full movie');
   const queryUsed = tokens.join(' ').trim();
 
-  const searchCacheKey = `yt-dyn-search:${queryUsed.toLowerCase()}:${pageToken}:${country}`;
-  let searchData = streamingCache.get(searchCacheKey);
-  if (!searchData) {
-    searchData = await ytGet(
+  // Persistent cache key normalized to avoid duplicate YouTube quota burn across cold starts
+  const normalizedKey = `yt-dyn-v2:${queryUsed.toLowerCase()}:${pageToken}:${country}`;
+  let cachedPayload = streamingCache.get(normalizedKey);
+  let cacheSource = cachedPayload ? 'memory' : null;
+
+  // Check MongoDB persistent 24h cache when memory cache misses (e.g. Vercel cold start)
+  if (!cachedPayload && isDbReady()) {
+    try {
+      const dbCache = await YoutubeSearchCache.findOne({
+        cacheKey: normalizedKey,
+        expiresAt: { $gt: new Date() },
+      }).lean();
+      if (dbCache) {
+        cachedPayload = {
+          items: dbCache.candidates || [],
+          nextPageToken: dbCache.nextPageToken || null,
+        };
+        streamingCache.set(normalizedKey, cachedPayload, 7200);
+        cacheSource = 'mongodb';
+      }
+    } catch {
+      // Non-fatal: fall through to live YouTube API
+    }
+  }
+
+  let rawVideoItems = cachedPayload?.items || null;
+  let nextPageToken = cachedPayload?.nextPageToken || null;
+
+  if (!rawVideoItems) {
+    const searchData = await ytGet(
       '/search',
       {
         part: 'snippet',
@@ -478,37 +506,62 @@ export const dynamicSearchYoutubeMovies = async ({
         maxResults: 12,
         ...(pageToken ? { pageToken } : {}),
       },
-      7200 // 2h cache to protect daily YouTube API quota
+      21600 // 6h in-memory cache
     );
-    streamingCache.set(searchCacheKey, searchData, 7200);
+
+    nextPageToken = searchData.nextPageToken || null;
+    const candidateIds = (searchData.items || [])
+      .filter((it) => it.id?.videoId && !isExcludedVideoTitle(it.snippet?.title || ''))
+      .map((it) => it.id.videoId);
+
+    if (candidateIds.length === 0) {
+      rawVideoItems = [];
+    } else {
+      // Batched videos.list call (1 quota unit!) for duration, embeddable, privacy & India region check
+      const detailData = await ytGet(
+        '/videos',
+        { part: 'snippet,contentDetails,status,statistics', id: candidateIds.join(',') },
+        21600
+      );
+      rawVideoItems = detailData.items || [];
+    }
+
+    const toStore = { items: rawVideoItems, nextPageToken };
+    streamingCache.set(normalizedKey, toStore, 21600);
+
+    // Save persistently in MongoDB for 24h to survive serverless cold starts & protect daily quota
+    if (isDbReady()) {
+      YoutubeSearchCache.findOneAndUpdate(
+        { cacheKey: normalizedKey },
+        {
+          $set: {
+            queryUsed,
+            nextPageToken,
+            candidates: rawVideoItems,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          },
+        },
+        { upsert: true }
+      ).catch(() => {});
+    }
   }
 
-  const candidateIds = (searchData.items || [])
-    .filter((it) => it.id?.videoId && !isExcludedVideoTitle(it.snippet?.title || ''))
-    .map((it) => it.id.videoId);
-
-  if (candidateIds.length === 0) {
+  if (rawVideoItems.length === 0) {
     return {
       verified: [],
       unverified: [],
-      nextPageToken: searchData.nextPageToken || null,
+      nextPageToken,
       totalResults: 0,
       queryUsed,
+      cached: Boolean(cacheSource),
     };
   }
-
-  // Batched videos.list call (1 quota unit!) for duration, embeddable, privacy & India region check
-  const detailData = await ytGet(
-    '/videos',
-    { part: 'snippet,contentDetails,status,statistics', id: candidateIds.join(',') },
-    7200
-  );
 
   const verified = [];
   const unverified = [];
 
   const rawUnverified = [];
-  for (const item of detailData.items || []) {
+  for (const item of rawVideoItems) {
     const title = item.snippet?.title || '';
     if (isExcludedVideoTitle(title)) continue;
     if (item.status?.privacyStatus !== 'public') continue;
@@ -602,8 +655,9 @@ export const dynamicSearchYoutubeMovies = async ({
   return {
     verified,
     unverified,
-    nextPageToken: searchData.nextPageToken || null,
+    nextPageToken,
     totalResults: verified.length + unverified.length,
     queryUsed,
+    cached: Boolean(cacheSource),
   };
 };
