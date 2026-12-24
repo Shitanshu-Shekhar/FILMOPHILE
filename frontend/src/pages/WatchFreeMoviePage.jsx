@@ -130,9 +130,12 @@ export const WatchFreeMoviePage = () => {
                 <span className="inline-flex items-center gap-1">
                   <Globe className="w-3.5 h-3.5 text-cinema-gold" /> {formatLanguage(movie.language)}
                 </span>
-                {rating > 0 && (
+                {(movie.imdbRating > 0 || rating > 0) && (
                   <span className="inline-flex items-center gap-1 text-cinema-ink font-medium">
-                    <Star className="w-3.5 h-3.5 text-cinema-gold fill-cinema-gold" /> {Number(rating).toFixed(1)} TMDB
+                    <Star className="w-3.5 h-3.5 text-cinema-gold fill-cinema-gold" />{' '}
+                    {movie.imdbRating > 0
+                      ? `${Number(movie.imdbRating).toFixed(1)} IMDb`
+                      : `${Number(rating).toFixed(1)} TMDB`}
                   </span>
                 )}
               </div>
@@ -149,12 +152,14 @@ export const WatchFreeMoviePage = () => {
                   <Bookmark className="w-3.5 h-3.5" fill={saved ? 'currentColor' : 'none'} />
                   {saved ? 'In Watchlist' : 'Add to Watchlist'}
                 </button>
-                <Link
-                  to={`/movie/${movie.tmdbId}`}
-                  className="btn-secondary px-5 py-2.5 rounded-full text-xs"
-                >
-                  Full TMDB Details &amp; Reviews
-                </Link>
+                {(movie.tmdbId || movie.imdbId) && (
+                  <Link
+                    to={`/movie/${movie.tmdbId || movie.imdbId}`}
+                    className="btn-secondary px-5 py-2.5 rounded-full text-xs"
+                  >
+                    Full Details &amp; Reviews
+                  </Link>
+                )}
               </div>
               <div className="pt-1">
                 <FeedbackButtons movie={watchlistPayload} compact />
@@ -170,8 +175,14 @@ export const WatchFreeMoviePage = () => {
           </div>
           <div className="space-y-2 text-xs">
             <div className="flex justify-between border-b border-cinema-border/60 pb-2">
-              <span className="text-cinema-muted">Official Channel</span>
-              <span className="text-cinema-ink font-medium text-right">{movie.channelName}</span>
+              <span className="text-cinema-muted">Platform / Channel</span>
+              <span className="text-cinema-ink font-medium text-right">{movie.platform || movie.channelName}</span>
+            </div>
+            <div className="flex justify-between border-b border-cinema-border/60 pb-2">
+              <span className="text-cinema-muted">Availability</span>
+              <span className="text-emerald-400 font-medium">
+                {movie.availabilityType === 'free' ? 'Free to Watch' : 'Free with Ads'}
+              </span>
             </div>
             <div className="flex justify-between border-b border-cinema-border/60 pb-2">
               <span className="text-cinema-muted">Region</span>

@@ -17,12 +17,18 @@ import {
 import { getMovieDetails } from '../services/tmdbService.js';
 import { safeLogEvent } from '../services/analyticsService.js';
 
-// Strict public visibility gate: NEVER surface unverified, unapproved, non-free, or unavailable videos!
+// Strict public visibility gate:
+// - ONLY approved, rights-verified, free / free-with-ads, India-accessible entries
+// - Excludes subscription_required, unavailable, unverified, Marathi, Bengali, Punjabi, Tamil, Telugu, Malayalam, Kannada
+// - Note: Hindi-dubbed movies have language === 'hi' so they remain visible under Hindi Dubbed
+const EXCLUDED_PUBLIC_LANGUAGES = ['mr', 'bn', 'pa', 'ta', 'te', 'ml', 'kn'];
 const PUBLIC_FILTER = {
   isApproved: true,
   isRightsVerified: true,
   isFree: true,
   availabilityStatus: { $in: ['available', 'embed_disabled'] },
+  availabilityType: { $in: ['free', 'free_with_ads', null] },
+  language: { $nin: EXCLUDED_PUBLIC_LANGUAGES },
 };
 
 const inferCategories = ({ industry, language, releaseYear, existing = [] }) => {
@@ -31,9 +37,33 @@ const inferCategories = ({ industry, language, releaseYear, existing = [] }) => 
   if (industry === 'Hollywood') cats.add('hollywood');
   if (industry === 'Hindi Dubbed') cats.add('hindi-dubbed');
   if (industry === 'South Indian' || ['ta', 'te', 'ml', 'kn'].includes(language)) cats.add('south-indian');
-  if (releaseYear && releaseYear <= 2005) cats.add('classic');
+  if (['pa', 'ta', 'te', 'ml', 'kn'].includes(language) || industry === 'Regional') cats.add('regional');
+  if (language === 'pa') cats.add('punjabi');
+  if (language === 'ta') cats.add('tamil');
+  if (language === 'te') cats.add('telugu');
+  if (language === 'ml') cats.add('malayalam');
+  if (language === 'kn') cats.add('kannada');
+  if (releaseYear && releaseYear <= 2008) cats.add('classic');
   return [...cats];
 };
+
+// Official verified free-tier OTT / distributor directory for India (for honest external browsing)
+export const OFFICIAL_FREE_PLATFORMS_IN = [
+  { name: 'Goldmines', type: 'youtube', label: 'Goldmines', description: 'Official Hindi dubbed South Indian blockbusters' },
+  { name: 'Shemaroo Movies', type: 'youtube', label: 'Shemaroo Movies', description: 'Official Bollywood hits & classics' },
+  { name: 'Rajshri', type: 'youtube', label: 'Rajshri', description: 'Official Bollywood family dramas & classics' },
+  { name: 'Ultra Movie Parlour', type: 'youtube', label: 'Ultra Movie Parlour', description: 'Official Bollywood & retro cinema' },
+  { name: 'Eros Now', type: 'youtube', label: 'Eros Universe Cinema', description: 'Official Eros cinema library' },
+  { name: 'FilmRise Movies', type: 'youtube', label: 'FilmRise Movies', description: 'Ad-supported licensed Hollywood cinema' },
+  { name: 'Maverick Movies', type: 'youtube', label: 'Maverick Movies', description: 'Official free Hollywood movies' },
+  { name: 'Popcornflix', type: 'youtube', label: 'Popcornflix', description: 'Official free Hollywood movies' },
+  { name: 'Amazon MX Player', type: 'ott', label: 'Amazon MX Player', url: 'https://www.mxplayer.in/', description: 'Free with ads movies & dubbed hits in India' },
+  { name: 'ZEE5', type: 'ott', label: 'ZEE5 FREE', url: 'https://www.zee5.com/', description: 'Selected free-to-watch movies in India' },
+  { name: 'Sony LIV', type: 'ott', label: 'Sony LIV', url: 'https://www.sonyliv.com/', description: 'Selected free-with-ads catalogue in India' },
+  { name: 'JioHotstar', type: 'ott', label: 'JioHotstar', url: 'https://www.hotstar.com/in', description: 'Selected free movies & shows in India' },
+  { name: 'ShemarooMe', type: 'ott', label: 'ShemarooMe', url: 'https://www.shemaroome.com/', description: 'Selected Bollywood classics & regional' },
+  { name: 'WAVES', type: 'ott', label: 'WAVES (Prasar Bharati)', url: 'https://wavespb.com/', description: 'Free public broadcaster cinema & classics' },
+];
 
 // ===================== PUBLIC ENDPOINTS =====================
 
@@ -50,27 +80,80 @@ export const listPublicFreeMovies = asyncHandler(async (req, res) => {
     industry,
     language,
     genre,
+    platform,
+    minRating,
+    availabilityType,
     yearFrom,
     yearTo,
     duration,
     search,
     sortBy = 'newest',
     page = 1,
-    limit = 20,
+    limit = 24,
   } = req.query;
 
   const query = { ...PUBLIC_FILTER };
+  const andClauses = [];
+
   if (category && FREE_MOVIE_CATEGORIES.includes(category)) {
-    query.categories = category;
+    if (category === 'regional') {
+      andClauses.push({
+        $or: [
+          { categories: 'regional' },
+          { industry: { $in: ['Regional', 'South Indian'] } },
+          { originalLanguage: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+          { language: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+        ],
+      });
+    } else if (category === 'recently-added') {
+      // Sorted by createdAt desc below
+    } else {
+      query.categories = category;
+    }
   }
   if (industry && industry !== 'All') {
-    query.industry = industry;
+    if (industry === 'Regional') {
+      andClauses.push({
+        $or: [
+          { industry: 'Regional' },
+          { originalLanguage: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+          { language: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+        ],
+      });
+    } else {
+      query.industry = industry;
+    }
   }
   if (language) {
-    query.language = String(language).trim();
+    const lang = String(language).trim().toLowerCase();
+    if (EXCLUDED_PUBLIC_LANGUAGES.includes(lang)) {
+      return res.json({
+        success: true,
+        data: { page: 1, totalPages: 1, totalResults: 0, results: [], youtubeConfigured: isYoutubeConfigured() },
+      });
+    }
+    andClauses.push({ $or: [{ language: lang }, { originalLanguage: lang }] });
   }
   if (genre) {
-    query.genre = { $regex: new RegExp(`^${String(genre).trim()}$`, 'i') };
+    query.genre = { $regex: new RegExp(`^${String(genre).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
+  }
+  if (platform && platform !== 'All') {
+    const safePlat = String(platform).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    andClauses.push({
+      $or: [
+        { platform: { $regex: new RegExp(safePlat, 'i') } },
+        { channelName: { $regex: new RegExp(safePlat, 'i') } },
+      ],
+    });
+  }
+  if (availabilityType === 'free') {
+    query.availabilityType = 'free';
+  } else if (availabilityType === 'free_with_ads') {
+    query.availabilityType = 'free_with_ads';
+  }
+  if (minRating && !Number.isNaN(Number(minRating))) {
+    const r = Number(minRating);
+    andClauses.push({ $or: [{ imdbRating: { $gte: r } }, { rating: { $gte: r } }] });
   }
   if (yearFrom || yearTo) {
     query.releaseYear = {};
@@ -78,37 +161,42 @@ export const listPublicFreeMovies = asyncHandler(async (req, res) => {
     if (yearTo) query.releaseYear.$lte = Number(yearTo);
   }
   if (duration === 'short') {
-    query.$or = [{ runtime: { $lte: 110 } }, { youtubeDurationMinutes: { $lte: 110 } }];
+    andClauses.push({ $or: [{ runtime: { $lte: 110 } }, { youtubeDurationMinutes: { $lte: 110 } }] });
   } else if (duration === 'medium') {
-    query.$or = [
-      { runtime: { $gte: 100, $lte: 150 } },
-      { youtubeDurationMinutes: { $gte: 100, $lte: 150 } },
-    ];
+    andClauses.push({
+      $or: [
+        { runtime: { $gte: 100, $lte: 150 } },
+        { youtubeDurationMinutes: { $gte: 100, $lte: 150 } },
+      ],
+    });
   } else if (duration === 'long') {
-    query.$or = [{ runtime: { $gte: 145 } }, { youtubeDurationMinutes: { $gte: 145 } }];
+    andClauses.push({ $or: [{ runtime: { $gte: 145 } }, { youtubeDurationMinutes: { $gte: 145 } }] });
   }
   if (search && String(search).trim()) {
     const safe = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    query.$and = [
-      {
-        $or: [
-          { title: { $regex: safe, $options: 'i' } },
-          { channelName: { $regex: safe, $options: 'i' } },
-          { genre: { $regex: safe, $options: 'i' } },
-        ],
-      },
-    ];
+    andClauses.push({
+      $or: [
+        { title: { $regex: safe, $options: 'i' } },
+        { channelName: { $regex: safe, $options: 'i' } },
+        { platform: { $regex: safe, $options: 'i' } },
+        { genre: { $regex: safe, $options: 'i' } },
+      ],
+    });
+  }
+  if (andClauses.length > 0) {
+    query.$and = andClauses;
   }
 
   let sort = { createdAt: -1 };
-  if (sortBy === 'trending') sort = { viewCount: -1, rating: -1 };
-  else if (sortBy === 'rating') sort = { rating: -1, viewCount: -1 };
+  if (sortBy === 'trending') sort = { viewCount: -1, imdbRating: -1, rating: -1 };
+  else if (sortBy === 'imdb_rating') sort = { imdbRating: -1, rating: -1, viewCount: -1 };
+  else if (sortBy === 'rating') sort = { rating: -1, imdbRating: -1, viewCount: -1 };
   else if (sortBy === 'year_desc') sort = { releaseYear: -1 };
   else if (sortBy === 'year_asc') sort = { releaseYear: 1 };
   else if (sortBy === 'title') sort = { title: 1 };
 
   const pageNum = Math.max(1, Number(page) || 1);
-  const pageSize = Math.min(48, Math.max(1, Number(limit) || 20));
+  const pageSize = Math.min(48, Math.max(1, Number(limit) || 24));
   const skip = (pageNum - 1) * pageSize;
 
   const [results, totalResults] = await Promise.all([
@@ -135,26 +223,95 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
       data: {
         youtubeConfigured: isYoutubeConfigured(),
         totalApproved: 0,
+        officialPlatforms: OFFICIAL_FREE_PLATFORMS_IN,
+        platforms: [],
+        languages: [],
         categories: {
+          trending: [],
+          recentlyAdded: [],
           bollywood: [],
+          bollywoodClassics: [],
           hollywood: [],
           hindiDubbed: [],
           southIndian: [],
+          regional: [],
+          punjabi: [],
+          tamil: [],
+          telugu: [],
+          malayalam: [],
+          kannada: [],
           classic: [],
-          trending: [],
         },
       },
     });
   }
 
-  const [bollywood, hollywood, hindiDubbed, southIndian, classic, trending, totalApproved] = await Promise.all([
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'bollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hindi-dubbed' }).sort({ viewCount: -1, createdAt: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'south-indian' }).sort({ viewCount: -1, createdAt: -1 }).limit(12).lean(),
-    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'classic' }).sort({ rating: -1, releaseYear: 1 }).limit(12).lean(),
-    FreeMovie.find(PUBLIC_FILTER).sort({ viewCount: -1, rating: -1 }).limit(12).lean(),
+  const regionalOr = [
+    { categories: 'regional' },
+    { industry: { $in: ['Regional', 'South Indian'] } },
+    { originalLanguage: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+    { language: { $in: ['pa', 'ta', 'te', 'ml', 'kn'] } },
+  ];
+
+  const [
+    trending,
+    recentlyAdded,
+    bollywood,
+    bollywoodClassics,
+    hollywood,
+    hindiDubbed,
+    southIndian,
+    regional,
+    punjabi,
+    tamil,
+    telugu,
+    malayalam,
+    kannada,
+    classic,
+    totalApproved,
+    platformAgg,
+    languageAgg,
+  ] = await Promise.all([
+    FreeMovie.find(PUBLIC_FILTER).sort({ viewCount: -1, imdbRating: -1, rating: -1 }).limit(16).lean(),
+    FreeMovie.find(PUBLIC_FILTER).sort({ createdAt: -1, releaseYear: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'bollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({
+      ...PUBLIC_FILTER,
+      categories: 'bollywood',
+      releaseYear: { $lte: 2008 },
+    }).sort({ imdbRating: -1, rating: -1, viewCount: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hollywood' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'hindi-dubbed' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'south-indian' }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: regionalOr }).sort({ viewCount: -1, createdAt: -1 }).limit(16).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'punjabi' }, { originalLanguage: 'pa' }, { language: 'pa' }] }).sort({ viewCount: -1 }).limit(12).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'tamil' }, { originalLanguage: 'ta' }] }).sort({ viewCount: -1 }).limit(12).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'telugu' }, { originalLanguage: 'te' }] }).sort({ viewCount: -1 }).limit(12).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'malayalam' }, { originalLanguage: 'ml' }] }).sort({ viewCount: -1 }).limit(12).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, $or: [{ categories: 'kannada' }, { originalLanguage: 'kn' }] }).sort({ viewCount: -1 }).limit(12).lean(),
+    FreeMovie.find({ ...PUBLIC_FILTER, categories: 'classic' }).sort({ imdbRating: -1, rating: -1, releaseYear: 1 }).limit(16).lean(),
     FreeMovie.countDocuments(PUBLIC_FILTER),
+    FreeMovie.aggregate([
+      { $match: PUBLIC_FILTER },
+      {
+        $group: {
+          _id: {
+            $cond: [
+              { $and: [{ $ne: ['$platform', null] }, { $ne: ['$platform', ''] }] },
+              '$platform',
+              '$channelName',
+            ],
+          },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { count: -1, _id: 1 } },
+    ]),
+    FreeMovie.aggregate([
+      { $match: PUBLIC_FILTER },
+      { $group: { _id: { $ifNull: ['$originalLanguage', '$language'] }, count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+    ]),
   ]);
 
   res.json({
@@ -162,7 +319,25 @@ export const getPublicCategoryShelves = asyncHandler(async (req, res) => {
     data: {
       youtubeConfigured: isYoutubeConfigured(),
       totalApproved,
-      categories: { bollywood, hollywood, hindiDubbed, southIndian, classic, trending },
+      officialPlatforms: OFFICIAL_FREE_PLATFORMS_IN,
+      platforms: platformAgg.filter((p) => p._id).map((p) => ({ name: p._id, count: p.count })),
+      languages: languageAgg.filter((l) => l._id && !EXCLUDED_PUBLIC_LANGUAGES.includes(l._id)).map((l) => ({ code: l._id, count: l.count })),
+      categories: {
+        trending,
+        recentlyAdded,
+        bollywood,
+        bollywoodClassics,
+        hollywood,
+        hindiDubbed,
+        southIndian: [],
+        regional: [],
+        punjabi: [],
+        tamil: [],
+        telugu: [],
+        malayalam: [],
+        kannada: [],
+        classic,
+      },
     },
   });
 });
@@ -259,12 +434,14 @@ export const getPublicFreeMovieById = asyncHandler(async (req, res) => {
     throw new AppError('Verified free movie not found or not currently approved.', 404, 'FREE_MOVIE_NOT_FOUND');
   }
 
-  // Enrich with fresh TMDB metadata (cached in backend)
+  // Enrich with fresh TMDB metadata when tmdbId is available (cached in backend)
   let tmdbDetails = null;
-  try {
-    tmdbDetails = await getMovieDetails(movie.tmdbId);
-  } catch {
-    tmdbDetails = null;
+  if (movie.tmdbId) {
+    try {
+      tmdbDetails = await getMovieDetails(movie.tmdbId);
+    } catch {
+      tmdbDetails = null;
+    }
   }
 
   // Related verified free movies matching genre or industry
@@ -286,7 +463,9 @@ export const getPublicFreeMovieById = asyncHandler(async (req, res) => {
       movie,
       tmdbDetails,
       related,
-      youtubeUrl: `https://www.youtube.com/watch?v=${movie.youtubeVideoId}`,
+      youtubeUrl: movie.youtubeVideoId
+        ? `https://www.youtube.com/watch?v=${movie.youtubeVideoId}`
+        : movie.watchUrl || null,
     },
   });
 });
@@ -321,7 +500,7 @@ export const verifyPublicMovieAvailability = asyncHandler(async (req, res) => {
 
 export const addChannelSchema = z.object({
   channelInput: z.string().trim().min(2, 'Enter a YouTube channel ID, @handle, or URL'),
-  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Classic', 'Mixed']).default('Mixed'),
+  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Regional', 'Punjabi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Classic', 'Mixed']).default('Mixed'),
   rightsNotes: z.string().max(600).optional().default(''),
   channelName: z.string().optional(),
 });
@@ -331,11 +510,17 @@ export const inspectUrlSchema = z.object({
 });
 
 export const createFreeMovieSchema = z.object({
-  youtubeUrl: z.string().trim().min(5),
+  sourceType: z.enum(['youtube', 'ott']).default('youtube'),
+  youtubeUrl: z.string().trim().optional().default(''),
+  watchUrl: z.string().trim().optional().default(''),
+  platform: z.string().trim().max(80).optional().default(''),
   tmdbId: z.number().int().positive('Please match a valid TMDB movie'),
-  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'World']).default('Bollywood'),
+  imdbId: z.string().trim().max(20).optional().default(''),
+  imdbRating: z.number().min(0).max(10).nullable().optional(),
+  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Regional', 'World']).default('Bollywood'),
   language: z.string().trim().min(2).max(12).optional(),
   categories: z.array(z.enum(FREE_MOVIE_CATEGORIES)).default([]),
+  availabilityType: z.enum(['free', 'free_with_ads', 'subscription_required', 'unavailable']).default('free_with_ads'),
   isRightsVerified: z.boolean().default(false),
   isApproved: z.boolean().default(false),
   isFree: z.boolean().default(false),
@@ -344,9 +529,14 @@ export const createFreeMovieSchema = z.object({
 
 export const updateFreeMovieSchema = z.object({
   tmdbId: z.number().int().positive().optional(),
-  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'World']).optional(),
+  platform: z.string().trim().max(80).optional(),
+  watchUrl: z.string().trim().optional(),
+  imdbId: z.string().trim().max(20).optional(),
+  imdbRating: z.number().min(0).max(10).nullable().optional(),
+  industry: z.enum(['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Regional', 'World']).optional(),
   language: z.string().trim().min(2).max(12).optional(),
   categories: z.array(z.enum(FREE_MOVIE_CATEGORIES)).optional(),
+  availabilityType: z.enum(['free', 'free_with_ads', 'subscription_required', 'unavailable']).optional(),
   isRightsVerified: z.boolean().optional(),
   isApproved: z.boolean().optional(),
   isFree: z.boolean().optional(),
@@ -494,6 +684,72 @@ export const adminListFreeMovies = asyncHandler(async (req, res) => {
 
 export const adminCreateFreeMovie = asyncHandler(async (req, res) => {
   const body = req.body;
+  const isOtt = body.sourceType === 'ott';
+
+  // Enforce rights-verification guard: cannot mark approved/free publicly without rights verification
+  const isRightsVerified = Boolean(body.isRightsVerified);
+  const isApproved = isRightsVerified && Boolean(body.isApproved);
+  const isFree = isRightsVerified && Boolean(body.isFree) && ['free', 'free_with_ads'].includes(body.availabilityType);
+
+  const tmdb = await fetchTmdbSnapshot(body.tmdbId);
+  const effectiveLang = body.language || tmdb.originalLanguage || 'hi';
+  if (effectiveLang === 'mr' || effectiveLang === 'bn' || tmdb.originalLanguage === 'mr' || tmdb.originalLanguage === 'bn') {
+    throw new AppError('Marathi and Bengali titles are excluded from this catalogue.', 400, 'EXCLUDED_LANGUAGE');
+  }
+  const categories = inferCategories({
+    industry: body.industry,
+    language: effectiveLang,
+    releaseYear: tmdb.releaseYear,
+    existing: body.categories,
+  });
+
+  if (isOtt) {
+    if (!body.watchUrl || !/^https?:\/\//i.test(body.watchUrl)) {
+      throw new AppError('Provide a valid official https:// watch URL for OTT entries.', 400, 'INVALID_WATCH_URL');
+    }
+    const platformName = body.platform || 'Official OTT';
+    const doc = await FreeMovie.findOneAndUpdate(
+      { tmdbId: tmdb.tmdbId, platform: platformName, sourceType: 'ott' },
+      {
+        $set: {
+          tmdbId: tmdb.tmdbId,
+          imdbId: body.imdbId || '',
+          imdbRating: body.imdbRating ?? null,
+          imdbRatingSource: body.imdbRating ? 'OMDb' : '',
+          sourceType: 'ott',
+          watchUrl: body.watchUrl.trim(),
+          platform: platformName,
+          channelName: platformName,
+          title: tmdb.title,
+          overview: tmdb.overview,
+          industry: body.industry,
+          language: effectiveLang,
+          originalLanguage: tmdb.originalLanguage,
+          genre: tmdb.genre,
+          categories,
+          releaseYear: tmdb.releaseYear,
+          releaseDate: tmdb.releaseDate,
+          runtime: tmdb.runtime,
+          rating: tmdb.rating,
+          posterUrl: tmdb.posterUrl,
+          backdropUrl: tmdb.backdropUrl,
+          embeddable: false,
+          availableInIndia: true,
+          availabilityType: body.availabilityType || 'free_with_ads',
+          availabilityStatus: isApproved ? 'available' : 'pending_review',
+          isRightsVerified,
+          isApproved,
+          isFree,
+          rightsNotes: body.rightsNotes || '',
+          verifiedBy: req.user._id,
+          lastVerifiedAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+    return res.status(201).json({ success: true, data: doc });
+  }
+
   const videoId = extractYoutubeVideoId(body.youtubeUrl);
   if (!videoId) throw new AppError('Invalid YouTube URL or video ID.', 400, 'INVALID_YOUTUBE_URL');
 
@@ -517,26 +773,18 @@ export const adminCreateFreeMovie = asyncHandler(async (req, res) => {
     );
   }
 
-  // Enforce rights-verification guard: cannot mark approved/free publicly without rights verification
-  const isRightsVerified = Boolean(body.isRightsVerified);
-  const isApproved = isRightsVerified && Boolean(body.isApproved);
-  const isFree = isRightsVerified && Boolean(body.isFree);
-
-  const tmdb = await fetchTmdbSnapshot(body.tmdbId);
-  const effectiveLang = body.language || tmdb.originalLanguage || 'hi';
-  const categories = inferCategories({
-    industry: body.industry,
-    language: effectiveLang,
-    releaseYear: tmdb.releaseYear,
-    existing: body.categories,
-  });
-
   const doc = await FreeMovie.findOneAndUpdate(
     { youtubeVideoId: video.youtubeVideoId },
     {
       $set: {
         tmdbId: tmdb.tmdbId,
+        imdbId: body.imdbId || '',
+        imdbRating: body.imdbRating ?? null,
+        imdbRatingSource: body.imdbRating ? 'OMDb' : '',
+        sourceType: 'youtube',
         youtubeVideoId: video.youtubeVideoId,
+        watchUrl: `https://www.youtube.com/watch?v=${video.youtubeVideoId}`,
+        platform: body.platform || video.channelName,
         title: tmdb.title,
         youtubeTitle: video.youtubeTitle,
         description: video.description,
@@ -560,6 +808,7 @@ export const adminCreateFreeMovie = asyncHandler(async (req, res) => {
         embeddable: video.embeddable,
         availableInIndia: video.availableInIndia,
         regionRestriction: video.regionRestriction,
+        availabilityType: body.availabilityType || 'free_with_ads',
         availabilityStatus: isApproved ? video.availabilityStatus : 'pending_review',
         isRightsVerified,
         isApproved,
@@ -593,6 +842,19 @@ export const adminUpdateFreeMovie = asyncHandler(async (req, res) => {
   if (body.tmdbId && body.tmdbId !== movie.tmdbId) {
     const tmdb = await fetchTmdbSnapshot(body.tmdbId);
     Object.assign(movie, tmdb);
+  }
+  if (body.platform !== undefined) movie.platform = body.platform;
+  if (body.watchUrl !== undefined) movie.watchUrl = body.watchUrl;
+  if (body.imdbId !== undefined) movie.imdbId = body.imdbId;
+  if (body.imdbRating !== undefined) {
+    movie.imdbRating = body.imdbRating;
+    movie.imdbRatingSource = body.imdbRating ? 'OMDb' : '';
+  }
+  if (body.availabilityType) {
+    movie.availabilityType = body.availabilityType;
+    if (['subscription_required', 'unavailable'].includes(body.availabilityType)) {
+      movie.isFree = false;
+    }
   }
   if (body.industry) movie.industry = body.industry;
   if (body.language) movie.language = body.language;

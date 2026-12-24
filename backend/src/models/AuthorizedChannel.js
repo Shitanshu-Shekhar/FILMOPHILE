@@ -29,7 +29,7 @@ const authorizedChannelSchema = new mongoose.Schema(
     },
     industry: {
       type: String,
-      enum: ['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Classic', 'Mixed'],
+      enum: ['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Regional', 'Punjabi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Classic', 'Mixed'],
       default: 'Mixed',
     },
     description: {

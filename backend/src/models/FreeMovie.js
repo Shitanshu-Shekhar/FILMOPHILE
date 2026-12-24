@@ -5,21 +5,67 @@ export const FREE_MOVIE_CATEGORIES = [
   'hollywood',
   'hindi-dubbed',
   'south-indian',
+  'regional',
+  'punjabi',
+  'tamil',
+  'telugu',
+  'malayalam',
+  'kannada',
   'classic',
   'trending',
+  'recently-added',
+];
+
+export const FREE_AVAILABILITY_TYPES = [
+  'free', // Free to watch (no subscription, no ads)
+  'free_with_ads', // Free with advertisements (AVOD / official YouTube / MX Player / etc.)
+  'subscription_required', // Hidden from public Free Movies section
+  'unavailable', // Hidden from public Free Movies section
 ];
 
 const freeMovieSchema = new mongoose.Schema(
   {
     tmdbId: {
       type: Number,
-      required: true,
+      default: null,
+      index: true,
+    },
+    imdbId: {
+      type: String,
+      default: '',
+      trim: true,
+      index: true,
+    },
+    imdbRating: {
+      type: Number,
+      default: null, // Verified via OMDb only — never fabricated
+    },
+    imdbRatingSource: {
+      type: String,
+      default: '',
+    },
+    sourceType: {
+      type: String,
+      enum: ['youtube', 'ott'],
+      default: 'youtube',
       index: true,
     },
     youtubeVideoId: {
       type: String,
-      required: true,
+      default: undefined,
+      sparse: true,
       unique: true,
+      trim: true,
+      index: true,
+    },
+    watchUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    platform: {
+      type: String,
+      default: '',
       trim: true,
       index: true,
     },
@@ -44,7 +90,7 @@ const freeMovieSchema = new mongoose.Schema(
     },
     channelId: {
       type: String,
-      required: true,
+      default: '',
       trim: true,
       index: true,
     },
@@ -55,7 +101,7 @@ const freeMovieSchema = new mongoose.Schema(
     },
     industry: {
       type: String,
-      enum: ['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'World'],
+      enum: ['Bollywood', 'Hollywood', 'South Indian', 'Hindi Dubbed', 'Regional', 'World'],
       default: 'Bollywood',
       index: true,
     },
@@ -132,6 +178,12 @@ const freeMovieSchema = new mongoose.Schema(
       default: false,
       index: true,
     },
+    availabilityType: {
+      type: String,
+      enum: FREE_AVAILABILITY_TYPES,
+      default: 'free_with_ads',
+      index: true,
+    },
     embeddable: {
       type: Boolean,
       default: true,
@@ -169,9 +221,16 @@ const freeMovieSchema = new mongoose.Schema(
 );
 
 // Public query fast compound index
-freeMovieSchema.index({ isApproved: 1, isRightsVerified: 1, isFree: 1, availabilityStatus: 1, createdAt: -1 });
+freeMovieSchema.index({
+  isApproved: 1,
+  isRightsVerified: 1,
+  isFree: 1,
+  availabilityStatus: 1,
+  availabilityType: 1,
+  createdAt: -1,
+});
 freeMovieSchema.index(
-  { title: 'text', channelName: 'text', overview: 'text' },
+  { title: 'text', channelName: 'text', platform: 'text', overview: 'text' },
   { default_language: 'none', language_override: 'textSearchLanguage' }
 );
 

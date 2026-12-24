@@ -14,6 +14,8 @@ import {
   Star,
   Film,
   Play,
+  Tv,
+  ChevronRight,
 } from 'lucide-react';
 import { freeMoviesApi } from '../services/freeMoviesApi';
 import { moviesApi } from '../services/moviesApi';
@@ -22,39 +24,56 @@ import { CarouselSkeleton } from '../components/Skeletons';
 import { useDebounce } from '../hooks/useDebounce';
 import { useAuth } from '../context/AuthContext';
 import { useTrailer } from '../context/TrailerContext';
-import { GENRES, LANGUAGES } from '../utils/constants';
+import { GENRES } from '../utils/constants';
 import { formatRuntime } from '../utils/formatters';
+
+// Strictly excludes Marathi, Bengali, Punjabi, Tamil, Telugu, Malayalam & Kannada
+const FREE_LANGUAGES = [
+  { code: '', label: 'All Languages' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'en', label: 'English' },
+];
 
 const CATEGORIES = [
   { id: 'all', label: 'All Free Movies' },
-  { id: 'bollywood', label: 'Free Bollywood Movies' },
-  { id: 'hollywood', label: 'Free Hollywood Movies' },
-  { id: 'hindi-dubbed', label: 'Hindi Dubbed Movies' },
-  { id: 'south-indian', label: 'South Indian Movies' },
-  { id: 'classic', label: 'Classic Movies' },
-  { id: 'trending', label: 'Trending Free Movies' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'recently-added', label: 'Recently Added' },
+  { id: 'bollywood', label: 'Bollywood' },
+  { id: 'classic', label: 'Bollywood Classics' },
+  { id: 'hindi-dubbed', label: 'Hindi Dubbed' },
+  { id: 'hollywood', label: 'Hollywood' },
 ];
 
 const EMPTY_FILTERS = {
   industry: 'All',
   language: '',
   genre: '',
+  platform: 'All',
+  minRating: '',
+  availabilityType: '',
   yearFrom: '',
-  yearTo: '',
   duration: '',
   sortBy: 'newest',
   page: 1,
 };
 
-const Shelf = ({ title, movies, onSeeAll }) => {
+const Shelf = ({ title, subtitle, movies, onSeeAll }) => {
   if (!movies || movies.length === 0) return null;
   return (
     <section className="mb-12">
       <div className="flex items-end justify-between gap-4 mb-5">
-        <h2 className="font-serif text-2xl sm:text-3xl text-cinema-ink">{title}</h2>
-        <button onClick={onSeeAll} className="text-xs text-cinema-gold hover:underline shrink-0">
-          View category →
-        </button>
+        <div>
+          <h2 className="font-serif text-2xl sm:text-3xl text-cinema-ink">{title}</h2>
+          {subtitle && <p className="text-xs text-cinema-muted mt-0.5">{subtitle}</p>}
+        </div>
+        {onSeeAll && (
+          <button
+            onClick={onSeeAll}
+            className="text-xs text-cinema-gold hover:underline shrink-0 inline-flex items-center gap-0.5"
+          >
+            View all <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
       <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-2">
         {movies.map((m) => (
@@ -246,8 +265,10 @@ export const FreeMoviesPage = () => {
       filters.industry !== 'All' ||
         filters.language ||
         filters.genre ||
+        filters.platform !== 'All' ||
+        filters.minRating ||
+        filters.availabilityType ||
         filters.yearFrom ||
-        filters.yearTo ||
         filters.duration ||
         filters.sortBy !== 'newest'
     );
@@ -275,6 +296,11 @@ export const FreeMoviesPage = () => {
       .catch(() => setSuggestions([]));
   }, [debouncedSuggest]);
 
+  // Always load shelves metadata once (for platform filter dropdown & totals)
+  useEffect(() => {
+    freeMoviesApi.categories().then(setShelves).catch(() => {});
+  }, []);
+
   // Load curated MongoDB catalog shelves or filtered DB list
   const loadCatalog = useCallback(async () => {
     if (isSearching) return;
@@ -290,16 +316,18 @@ export const FreeMoviesPage = () => {
           industry: filters.industry !== 'All' ? filters.industry : undefined,
           language: filters.language || undefined,
           genre: filters.genre || undefined,
+          platform: filters.platform !== 'All' ? filters.platform : undefined,
+          minRating: filters.minRating || undefined,
+          availabilityType: filters.availabilityType || undefined,
           yearFrom: filters.yearFrom || undefined,
-          yearTo: filters.yearTo || undefined,
           duration: filters.duration || undefined,
           sortBy: filters.sortBy,
           page: filters.page,
+          limit: 24,
         });
         setListData(data);
       }
     } catch {
-      setShelves(null);
       setListData({ results: [], totalResults: 0, page: 1, totalPages: 1 });
     } finally {
       setLoading(false);
@@ -331,7 +359,7 @@ export const FreeMoviesPage = () => {
         return;
       }
 
-      const searchKey = `${q.toLowerCase()}|${filters.industry}|${filters.language}|${filters.genre}|${filters.yearFrom}|${filters.yearTo}|${filters.duration}`;
+      const searchKey = `${q.toLowerCase()}|${filters.industry}|${filters.language}|${filters.genre}|${filters.platform}|${filters.minRating}|${filters.availabilityType}|${filters.yearFrom}|${filters.duration}`;
       if (!append && !force && lastSearchKeyRef.current === searchKey) {
         return;
       }
@@ -347,7 +375,6 @@ export const FreeMoviesPage = () => {
       }));
 
       try {
-        // Run YouTube live search + zero-quota MongoDB verified search in parallel
         const [ytOutcome, dbOutcome] = await Promise.allSettled([
           freeMoviesApi.youtubeSearch({
             q,
@@ -356,7 +383,6 @@ export const FreeMoviesPage = () => {
             language: filters.language || undefined,
             genre: filters.genre || undefined,
             yearFrom: filters.yearFrom || undefined,
-            yearTo: filters.yearTo || undefined,
             duration: filters.duration || undefined,
           }),
           append
@@ -366,8 +392,10 @@ export const FreeMoviesPage = () => {
                 industry: filters.industry !== 'All' ? filters.industry : undefined,
                 language: filters.language || undefined,
                 genre: filters.genre || undefined,
+                platform: filters.platform !== 'All' ? filters.platform : undefined,
+                minRating: filters.minRating || undefined,
+                availabilityType: filters.availabilityType || undefined,
                 yearFrom: filters.yearFrom || undefined,
-                yearTo: filters.yearTo || undefined,
                 duration: filters.duration || undefined,
               }),
         ]);
@@ -392,13 +420,13 @@ export const FreeMoviesPage = () => {
           if (seq !== searchSeqRef.current) return;
         }
 
-        // Deduplicate verified free movies across MongoDB + YouTube matches
         setYtSearch((prev) => {
           const baseVerified = append ? prev.verified : [...(dbRes.results || [])];
-          const seenVerified = new Set(baseVerified.map((m) => m.youtubeVideoId));
+          const seenVerified = new Set(baseVerified.map((m) => m.youtubeVideoId || m._id));
           for (const v of ytRes?.verified || []) {
-            if (!seenVerified.has(v.youtubeVideoId)) {
-              seenVerified.add(v.youtubeVideoId);
+            const key = v.youtubeVideoId || v._id;
+            if (!seenVerified.has(key)) {
+              seenVerified.add(key);
               baseVerified.push(v);
             }
           }
@@ -436,7 +464,17 @@ export const FreeMoviesPage = () => {
         }));
       }
     },
-    [activeQuery, filters.industry, filters.language, filters.genre, filters.yearFrom, filters.yearTo, filters.duration]
+    [
+      activeQuery,
+      filters.industry,
+      filters.language,
+      filters.genre,
+      filters.platform,
+      filters.minRating,
+      filters.availabilityType,
+      filters.yearFrom,
+      filters.duration,
+    ]
   );
 
   useEffect(() => {
@@ -475,6 +513,10 @@ export const FreeMoviesPage = () => {
     else setSearchParams({ category: id });
   };
 
+  const selectPlatform = (name) => {
+    setFilters((f) => ({ ...f, platform: f.platform === name ? 'All' : name, page: 1 }));
+  };
+
   const resetAll = () => {
     setCategory('all');
     setSearchInput('');
@@ -485,12 +527,15 @@ export const FreeMoviesPage = () => {
   };
 
   const totalApproved = shelves?.totalApproved ?? listData?.totalResults ?? 0;
+  const availablePlatforms = shelves?.platforms || [];
+  const ottPortals = (shelves?.officialPlatforms || []).filter((p) => p.type === 'ott');
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-      <header className="mb-9">
+      {/* Header */}
+      <header className="mb-8">
         <p className="text-[11px] uppercase tracking-[0.22em] text-emerald-500 font-semibold mb-2 inline-flex items-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5" /> Verified Free Cinema • Dynamic YouTube Movie Search
+          <ShieldCheck className="w-3.5 h-3.5" /> Rights-Verified Free Cinema • India
         </p>
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
@@ -498,24 +543,33 @@ export const FreeMoviesPage = () => {
               Watch Free Movies
             </h1>
             <p className="text-sm sm:text-base text-cinema-muted mt-2 max-w-2xl leading-relaxed">
-              Browse our rights-verified free catalog or search YouTube live for any Bollywood,
-              Hollywood, Hindi Dubbed, or South Indian movie. Unverified search results are strictly
-              separated and never labeled FREE.
+              Discover verified full-length Bollywood, Hollywood &amp; Hindi Dubbed movies streaming
+              legally for free or free with ads from official studios and distributors.
             </p>
           </div>
-          {isAdmin && (
-            <Link
-              to="/admin?tab=free-movies"
-              className="btn-secondary px-4 py-2.5 rounded-full text-xs inline-flex items-center gap-2 shrink-0"
-            >
-              <Shield className="w-3.5 h-3.5 text-cinema-gold" /> Manage &amp; Verify Free Movies
-            </Link>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {totalApproved > 0 && (
+              <div className="px-4 py-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-xs text-cinema-ink inline-flex items-center gap-2">
+                <span className="font-semibold text-emerald-400">{totalApproved}</span> Verified Free Films
+                {availablePlatforms.length > 0 && (
+                  <span className="text-cinema-muted">• {availablePlatforms.length} Official Channels</span>
+                )}
+              </div>
+            )}
+            {isAdmin && (
+              <Link
+                to="/admin?tab=free-movies"
+                className="btn-secondary px-4 py-2 rounded-full text-xs inline-flex items-center gap-2"
+              >
+                <Shield className="w-3.5 h-3.5 text-cinema-gold" /> Manage &amp; Verify
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 
       {/* Category Pills */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-3 mb-6">
+      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-3 mb-5">
         {CATEGORIES.map((c) => (
           <button
             key={c.id}
@@ -531,7 +585,33 @@ export const FreeMoviesPage = () => {
         ))}
       </div>
 
-      {/* Dynamic Smart Search & Filters */}
+      {/* Verified Streaming Platforms Quick Strip */}
+      {availablePlatforms.length > 0 && !isSearching && (
+        <div className="mb-6">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2">
+            <span className="text-[10px] uppercase tracking-[0.18em] text-cinema-muted font-semibold shrink-0 mr-1">
+              Verified Sources:
+            </span>
+            {availablePlatforms.map((p) => (
+              <button
+                key={p.name}
+                onClick={() => selectPlatform(p.name)}
+                className={`px-3 py-1.5 rounded-full text-[11px] whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 ${
+                  filters.platform === p.name
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                    : 'border-cinema-border bg-cinema-elevated/60 text-cinema-ink/85 hover:border-cinema-gold/50'
+                }`}
+              >
+                <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" />
+                <span>{p.name}</span>
+                <span className="text-[10px] text-cinema-muted">{p.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Dynamic Smart Search & Expanded Filters */}
       <div className="cinema-card rounded-xl p-4 sm:p-5 mb-9 space-y-4">
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <form ref={searchRef} onSubmit={handleSearchSubmit} className="relative flex-1 max-w-2xl flex items-center gap-2">
@@ -611,25 +691,24 @@ export const FreeMoviesPage = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
           <select
             value={filters.industry}
             onChange={(e) => setFilters((f) => ({ ...f, industry: e.target.value, page: 1 }))}
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
           >
             <option value="All">All Industries</option>
             <option value="Bollywood">Bollywood</option>
             <option value="Hollywood">Hollywood</option>
             <option value="Hindi Dubbed">Hindi Dubbed</option>
-            <option value="South Indian">South Indian</option>
           </select>
 
           <select
             value={filters.language}
             onChange={(e) => setFilters((f) => ({ ...f, language: e.target.value, page: 1 }))}
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
           >
-            {LANGUAGES.map((l) => (
+            {FREE_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>{l.label}</option>
             ))}
           </select>
@@ -637,12 +716,45 @@ export const FreeMoviesPage = () => {
           <select
             value={filters.genre}
             onChange={(e) => setFilters((f) => ({ ...f, genre: e.target.value, page: 1 }))}
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
           >
             <option value="">All Genres</option>
             {GENRES.map((g) => (
               <option key={g} value={g}>{g}</option>
             ))}
+          </select>
+
+          <select
+            value={filters.platform}
+            onChange={(e) => setFilters((f) => ({ ...f, platform: e.target.value, page: 1 }))}
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
+          >
+            <option value="All">All Platforms</option>
+            {availablePlatforms.map((p) => (
+              <option key={p.name} value={p.name}>{p.name} ({p.count})</option>
+            ))}
+          </select>
+
+          <select
+            value={filters.minRating}
+            onChange={(e) => setFilters((f) => ({ ...f, minRating: e.target.value, page: 1 }))}
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
+          >
+            <option value="">Any Rating</option>
+            <option value="6">6.0+ Rating</option>
+            <option value="7">7.0+ Rating</option>
+            <option value="7.5">7.5+ Rating</option>
+            <option value="8">8.0+ Rating</option>
+          </select>
+
+          <select
+            value={filters.availabilityType}
+            onChange={(e) => setFilters((f) => ({ ...f, availabilityType: e.target.value, page: 1 }))}
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
+          >
+            <option value="">All Free Types</option>
+            <option value="free">Free to Watch</option>
+            <option value="free_with_ads">Free with Ads</option>
           </select>
 
           <input
@@ -652,28 +764,18 @@ export const FreeMoviesPage = () => {
             value={filters.yearFrom}
             onChange={(e) => setFilters((f) => ({ ...f, yearFrom: e.target.value, page: 1 }))}
             placeholder="Year from"
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
           />
-
-          <select
-            value={filters.duration}
-            onChange={(e) => setFilters((f) => ({ ...f, duration: e.target.value, page: 1 }))}
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
-          >
-            <option value="">Any Duration</option>
-            <option value="short">Under 110 min</option>
-            <option value="medium">100–150 min</option>
-            <option value="long">145+ min</option>
-          </select>
 
           <select
             value={filters.sortBy}
             onChange={(e) => setFilters((f) => ({ ...f, sortBy: e.target.value, page: 1 }))}
-            className="cinema-input rounded-lg px-3 py-2 text-xs"
+            className="cinema-input rounded-lg px-2.5 py-2 text-xs"
           >
             <option value="newest">Recently Added</option>
-            <option value="trending">Trending Free</option>
-            <option value="rating">Highest Rated</option>
+            <option value="trending">Most Popular</option>
+            <option value="imdb_rating">IMDb Rating</option>
+            <option value="rating">TMDB Rating</option>
             <option value="year_desc">Newest Release</option>
             <option value="year_asc">Classic First</option>
             <option value="title">A – Z</option>
@@ -698,7 +800,7 @@ export const FreeMoviesPage = () => {
             <div className="cinema-card rounded-2xl p-8 text-center max-w-xl mx-auto space-y-3">
               <AlertTriangle className="w-6 h-6 text-cinema-gold mx-auto" />
               <p className="text-sm text-cinema-ink">{ytSearch.error}</p>
-              <button onClick={() => runYoutubeSearch('', false)} className="btn-secondary px-5 py-2 rounded-full text-xs">
+              <button onClick={() => runYoutubeSearch('', false, '', true)} className="btn-secondary px-5 py-2 rounded-full text-xs">
                 Retry Search
               </button>
             </div>
@@ -777,7 +879,6 @@ export const FreeMoviesPage = () => {
                 </span>
               </div>
 
-              {/* 1. VERIFIED FREE RESULTS (FREE badge + Filmophile player) */}
               {ytSearch.verified.length > 0 && (
                 <section className="space-y-5">
                   <div className="flex items-center gap-2">
@@ -794,18 +895,15 @@ export const FreeMoviesPage = () => {
                 </section>
               )}
 
-              {/* 2. TMDB MATCHES & WHERE TO WATCH (Zero-quota fallback when YouTube live search hits quota) */}
               {ytSearch.tmdbFallback.length > 0 && (
                 <section className="space-y-5">
-                  <div className="flex items-end justify-between gap-4">
-                    <div>
-                      <h2 className="font-serif text-3xl text-cinema-ink">
-                        Matching Movies &amp; Where to Watch ({ytSearch.tmdbFallback.length})
-                      </h2>
-                      <p className="text-xs text-cinema-muted mt-1">
-                        Verified TMDB metadata with official trailers and legal OTT availability in India. Not labeled FREE unless verified by Filmophile.
-                      </p>
-                    </div>
+                  <div>
+                    <h2 className="font-serif text-3xl text-cinema-ink">
+                      Matching Movies &amp; Where to Watch ({ytSearch.tmdbFallback.length})
+                    </h2>
+                    <p className="text-xs text-cinema-muted mt-1">
+                      Verified TMDB metadata with official trailers and legal OTT availability in India. Not labeled FREE unless verified by Filmophile.
+                    </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
                     {ytSearch.tmdbFallback.map((movie) => (
@@ -815,7 +913,6 @@ export const FreeMoviesPage = () => {
                 </section>
               )}
 
-              {/* 2. UNVERIFIED YOUTUBE RESULTS (Strictly separated — NO FREE badge, NO embedded player) */}
               {ytSearch.unverified.length > 0 && (
                 <section className="space-y-5">
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-start gap-3">
@@ -839,7 +936,6 @@ export const FreeMoviesPage = () => {
                 </section>
               )}
 
-              {/* Load More Pagination */}
               {ytSearch.nextPageToken && (
                 <div className="text-center pt-2">
                   <button
@@ -871,19 +967,107 @@ export const FreeMoviesPage = () => {
           </div>
         ) : (
           <>
-            <Shelf title="Trending Free Movies" movies={shelves?.categories?.trending} onSeeAll={() => selectCategory('trending')} />
-            <Shelf title="Free Bollywood Movies" movies={shelves?.categories?.bollywood} onSeeAll={() => selectCategory('bollywood')} />
-            <Shelf title="Free Hollywood Movies" movies={shelves?.categories?.hollywood} onSeeAll={() => selectCategory('hollywood')} />
-            <Shelf title="Hindi Dubbed Movies" movies={shelves?.categories?.hindiDubbed} onSeeAll={() => selectCategory('hindi-dubbed')} />
-            <Shelf title="South Indian Movies" movies={shelves?.categories?.southIndian} onSeeAll={() => selectCategory('south-indian')} />
-            <Shelf title="Classic Movies" movies={shelves?.categories?.classic} onSeeAll={() => selectCategory('classic')} />
+            <Shelf
+              title="Free Movies Trending"
+              subtitle="Most watched verified free full-length movies right now"
+              movies={shelves?.categories?.trending}
+              onSeeAll={() => selectCategory('trending')}
+            />
+            <Shelf
+              title="Recently Added"
+              subtitle="Freshly verified free additions from official distributors"
+              movies={shelves?.categories?.recentlyAdded}
+              onSeeAll={() => selectCategory('recently-added')}
+            />
+            <Shelf
+              title="South Indian Hindi Dubbed"
+              subtitle="Action-packed South blockbusters officially dubbed in Hindi"
+              movies={shelves?.categories?.hindiDubbed}
+              onSeeAll={() => selectCategory('hindi-dubbed')}
+            />
+            <Shelf
+              title="Bollywood Classics"
+              subtitle="Timeless Hindi cinema legally free from official studios"
+              movies={shelves?.categories?.bollywoodClassics}
+              onSeeAll={() => selectCategory('classic')}
+            />
+            <Shelf
+              title="Free Bollywood Movies"
+              subtitle="Popular Hindi films from Rajshri, Shemaroo, Ultra & Eros"
+              movies={shelves?.categories?.bollywood}
+              onSeeAll={() => selectCategory('bollywood')}
+            />
+            <Shelf
+              title="Free Hollywood Movies"
+              subtitle="Licensed English cinema from FilmRise, Maverick & Popcornflix"
+              movies={shelves?.categories?.hollywood}
+              onSeeAll={() => selectCategory('hollywood')}
+            />
+
+            {/* Official Free-Tier OTT Portals in India (honest external links, never falsely marking paid titles free) */}
+            {ottPortals.length > 0 && (
+              <section className="mt-14 pt-10 border-t border-cinema-border/70">
+                <div className="flex items-end justify-between gap-4 mb-5">
+                  <div>
+                    <h2 className="font-serif text-2xl sm:text-3xl text-cinema-ink inline-flex items-center gap-2">
+                      <Tv className="w-5 h-5 text-cinema-gold" /> Explore Official Free OTT Tiers in India
+                    </h2>
+                    <p className="text-xs text-cinema-muted mt-1 max-w-2xl">
+                      Visit these official platforms directly to check their latest ad-supported or free-to-watch selections in India. Filmophile only labels specific titles FREE after verification.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {ottPortals.map((portal) => (
+                    <a
+                      key={portal.name}
+                      href={portal.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cinema-card rounded-xl p-4 hover:border-cinema-gold/60 transition-colors flex items-center justify-between gap-4 group"
+                    >
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-cinema-ink group-hover:text-cinema-gold transition-colors">
+                          {portal.label}
+                        </h3>
+                        <p className="text-[11px] text-cinema-muted mt-0.5 line-clamp-1">{portal.description}</p>
+                      </div>
+                      <ExternalLink className="w-4 h-4 text-cinema-muted group-hover:text-cinema-gold shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         )
       ) : listData?.results?.length > 0 ? (
         <>
-          <p className="text-xs text-cinema-muted mb-6">
-            Showing {listData.totalResults} verified free movie{listData.totalResults === 1 ? '' : 's'}
-          </p>
+          <div className="flex items-center justify-between gap-4 mb-6">
+            <p className="text-xs text-cinema-muted">
+              Showing {listData.totalResults} verified free movie{listData.totalResults === 1 ? '' : 's'}
+            </p>
+            {listData.totalPages > 1 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  disabled={filters.page <= 1}
+                  onClick={() => setFilters((f) => ({ ...f, page: Math.max(1, f.page - 1) }))}
+                  className="btn-secondary px-3 py-1 rounded-full disabled:opacity-40"
+                >
+                  Prev
+                </button>
+                <span className="text-cinema-muted">
+                  Page {listData.page} / {listData.totalPages}
+                </span>
+                <button
+                  disabled={filters.page >= listData.totalPages}
+                  onClick={() => setFilters((f) => ({ ...f, page: f.page + 1 }))}
+                  className="btn-secondary px-3 py-1 rounded-full disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
             {listData.results.map((movie) => (
               <FreeMovieCard key={movie._id || movie.youtubeVideoId} movie={movie} fluid />
